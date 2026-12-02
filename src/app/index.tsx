@@ -1,11 +1,13 @@
+import * as Application from 'expo-application';
 import { Link, Stack, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -14,7 +16,8 @@ import {
 
 import { ArkLogo } from '@/components/ark-logo';
 import { BrandStrip } from '@/components/brand-strip';
-import { PrimaryButton, Screen } from '@/components/ui-kit';
+import { EmailAuthForm } from '@/components/email-auth-form';
+import { Screen } from '@/components/ui-kit';
 import { Brand, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
@@ -26,37 +29,17 @@ import { formatDate, formatMoney, syncGlyph } from '@/utils/format';
 const TRIPS_COLUMN = Math.min(560, MaxContentWidth);
 
 export default function MyTripsScreen() {
-  const { session, ready: authReady, signingIn, error: authError, signIn, signOut, configured, redirectUri } =
-    useAuth();
+  const { session, ready: authReady, error: authError, signOut } = useAuth();
   const { trips, ready, error, deleteTrip } = useTrips();
-  useEffect(() => {
-    // #region agent log
-    fetch('http://127.0.0.1:7782/ingest/0a45d84a-b160-4d87-9d50-39d0f82bc164', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '7e5b01' },
-      body: JSON.stringify({
-        sessionId: '7e5b01',
-        location: 'index.tsx:sessionGate',
-        message: 'Home vs sign-in gate',
-        data: {
-          authReady,
-          hasSession: Boolean(session),
-          signingIn,
-          hasAuthError: Boolean(authError),
-          platform: Platform.OS,
-        },
-        timestamp: Date.now(),
-        hypothesisId: 'H3',
-        runId: 'post-fix',
-      }),
-    }).catch(() => {});
-    // #endregion
-  }, [authReady, session, signingIn, authError]);
   const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const router = useRouter();
   const colors = useTheme();
   const { width } = useWindowDimensions();
   const columnWidth = Math.min(TRIPS_COLUMN, width - Spacing.four * 2);
+  const releaseLabel =
+    Application.nativeApplicationVersion && Application.nativeBuildVersion
+      ? ` (Version ${Application.nativeApplicationVersion} (${Application.nativeBuildVersion}))`
+      : '';
   const handleSignOut = async () => {
     await signOut();
     router.replace('/');
@@ -105,39 +88,26 @@ export default function MyTripsScreen() {
     return (
       <Screen>
         <Stack.Screen options={{ title: 'Travel Expenses', headerShown: false }} />
-        <View style={styles.welcome}>
+        <ScrollView
+          contentContainerStyle={styles.welcome}
+          keyboardShouldPersistTaps="handled">
           <View style={styles.welcomeLogo}>
             <ArkLogo hero />
           </View>
           <View style={styles.welcomeBody}>
-            <Text style={[styles.brand, { color: colors.text }]}>Travel Expenses</Text>
+            <Text style={[styles.brand, { color: colors.text }]}>
+              Travel Expenses{releaseLabel}
+            </Text>
             <Text style={[styles.tagline, { color: colors.textSecondary }]}>
               Capture a receipt in about 15 seconds — even offline. Cloud sync happens in the
               background.
             </Text>
-            {!configured ? (
-              <Text style={[styles.emptyBody, { color: '#C47F00' }]}>
-                Add Google OAuth client IDs to .env (see .env.example), then restart with npx expo
-                start --clear
-              </Text>
-            ) : null}
             {authError ? (
               <Text style={[styles.emptyBody, { color: '#B00020' }]}>{authError}</Text>
             ) : null}
-            <PrimaryButton
-              label={signingIn ? 'SIGNING IN…' : 'Continue with Google'}
-              onPress={() => void signIn()}
-              disabled={signingIn || !configured}
-            />
-            {configured && Platform.OS === 'web' ? (
-              <Text style={[styles.redirectHint, { color: colors.textSecondary }]}>
-                If Allow gets stuck, open this app in Chrome/Safari (not Cursor’s browser).{'\n'}
-                Google Cloud → Web client → Authorized redirect URIs must include:{'\n'}
-                {redirectUri}
-              </Text>
-            ) : null}
+            <EmailAuthForm initiallyExpanded showCollapseControl={false} />
           </View>
-        </View>
+        </ScrollView>
       </Screen>
     );
   }
@@ -163,12 +133,13 @@ export default function MyTripsScreen() {
         <View style={styles.centered}>
           <View style={[styles.column, { width: columnWidth }]}>
             <BrandStrip
-              title="My Trips"
+              title="Business Travel"
               onHome={() => router.navigate('/')}
               onSignOut={() => void handleSignOut()}
               onBusinessTravel={() => router.replace('/')}
               onTaxWork={() => router.push('/tax-work')}
               onAdd={() => router.push('/create-trip')}
+              addLabel="Add a Trip"
             />
             <Text style={[styles.emptyTitle, { color: colors.text }]}>No trips yet</Text>
             <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
@@ -189,12 +160,13 @@ export default function MyTripsScreen() {
           ListHeaderComponent={
             <View style={[styles.column, { width: columnWidth, alignSelf: 'center' }]}>
               <BrandStrip
-                title="My Trips"
+                title="Business Travel"
                 onHome={() => router.navigate('/')}
                 onSignOut={() => void handleSignOut()}
                 onBusinessTravel={() => router.replace('/')}
                 onTaxWork={() => router.push('/tax-work')}
                 onAdd={() => router.push('/create-trip')}
+                addLabel="Add a Trip"
               />
             </View>
           }
@@ -402,12 +374,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     textAlign: 'center',
     marginBottom: Spacing.three,
-  },
-  redirectHint: {
-    fontSize: 12,
-    lineHeight: 18,
-    textAlign: 'center',
-    marginTop: Spacing.three,
   },
   emptyCta: {
     backgroundColor: Brand.primary,

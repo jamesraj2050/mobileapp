@@ -7,7 +7,10 @@
     "secret:turso-url": "wrangler secret put TURSO_DATABASE_URL",
     "secret:turso-token": "wrangler secret put TURSO_AUTH_TOKEN",
     "secret:google": "wrangler secret put GOOGLE_CLIENT_IDS",
-    "secret:gemini": "wrangler secret put GEMINI_API_KEY"
+    "secret:gemini": "wrangler secret put GEMINI_API_KEY",
+    "secret:resend": "wrangler secret put RESEND_API_KEY",
+    "secret:otp": "wrangler secret put OTP_SECRET",
+    "secret:email-from": "wrangler secret put EMAIL_FROM"
   },
   "dependencies": {
     "jose": "^6.1.0"

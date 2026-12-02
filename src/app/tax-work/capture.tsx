@@ -1,4 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
+import { scanDocument } from 'expo-document-scanner';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { Stack, useRouter } from 'expo-router';
@@ -7,6 +8,7 @@ import {
   Alert,
   Animated,
   Easing,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -52,6 +54,7 @@ export default function CaptureTaxWorkReceiptScreen() {
   const [receiptUri, setReceiptUri] = useState<string | null>(null);
   const [receiptMime, setReceiptMime] = useState<string | null>(null);
   const [receiptName, setReceiptName] = useState('receipt');
+  const [scanning, setScanning] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractHint, setExtractHint] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -202,14 +205,37 @@ export default function CaptureTaxWorkReceiptScreen() {
       Alert.alert('Camera needed', 'Allow camera access to capture receipts.');
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({ quality: 0.8, allowsEditing: false });
-    if (result.canceled || !result.assets[0]) return;
-    const asset = result.assets[0];
-    await attachReceipt(
-      asset.uri,
-      asset.mimeType ?? 'image/jpeg',
-      asset.fileName ?? 'receipt.jpg'
-    );
+    setScanning(true);
+    try {
+      if (Platform.OS !== 'web') {
+        const result = await scanDocument({
+          quality: 0.92,
+          maxNumDocuments: 1,
+          galleryImportAllowed: false,
+          includePdf: false,
+          scannerMode: 'full',
+        });
+        const page = result.pages[0];
+        if (page) await attachReceipt(page.uri, 'image/jpeg', 'receipt-scan.jpg');
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({ quality: 0.8, allowsEditing: false });
+      if (result.canceled || !result.assets[0]) return;
+      const asset = result.assets[0];
+      await attachReceipt(
+        asset.uri,
+        asset.mimeType ?? 'image/jpeg',
+        asset.fileName ?? 'receipt.jpg'
+      );
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : '';
+      if (!/cancel/i.test(message)) {
+        Alert.alert('Could not scan receipt', 'Please try again or choose a photo.');
+      }
+    } finally {
+      setScanning(false);
+    }
   };
 
   const openPhoto = async () => {
@@ -305,12 +331,12 @@ export default function CaptureTaxWorkReceiptScreen() {
         <View style={{ width: columnWidth }}>
           <BrandStrip
             title="Capture Tax Receipt"
-            onHome={() => router.replace('/')}
+            onBack={() => router.back()}
             onBusinessTravel={() => router.replace('/')}
             onTaxWork={() => router.replace('/tax-work')}
             onSignOut={() => void handleSignOut()}
           />
-          <FieldLabel>Type</FieldLabel>
+          <FieldLabel>SELECT TYPE</FieldLabel>
           <View style={styles.typeGrid}>
             {TAX_WORK_EXPENSE_TYPES.map((option) => {
               const selected = type === option.value;
@@ -409,7 +435,7 @@ export default function CaptureTaxWorkReceiptScreen() {
           />
 
           <FieldLabel>Receipt</FieldLabel>
-          {extracting || autoSaving ? (
+          {extracting || autoSaving || scanning ? (
             <View style={styles.progress}>
               <Animated.View
                 style={[
@@ -423,7 +449,11 @@ export default function CaptureTaxWorkReceiptScreen() {
                 ]}
               />
               <Text style={styles.progressText}>
-                {extracting ? 'READING RECEIPT…' : 'SAVING RECEIPT…'}
+                {scanning
+                  ? 'OPENING SCANNER…'
+                  : extracting
+                    ? 'READING RECEIPT…'
+                    : 'SAVING RECEIPT…'}
               </Text>
             </View>
           ) : draftId ? (
@@ -431,21 +461,21 @@ export default function CaptureTaxWorkReceiptScreen() {
               <Text style={styles.savedBannerText}>✓ RECEIPT SAVED AUTOMATICALLY</Text>
             </View>
           ) : (
-            <PrimaryButton label="📷  TAKE PHOTO" onPress={() => void openCamera()} />
+            <PrimaryButton label="📷  SCAN RECEIPT" onPress={() => void openCamera()} />
           )}
           {!draftId ? (
             <View style={styles.uploadRow}>
               <Pressable
-                disabled={extracting || autoSaving}
+                disabled={extracting || autoSaving || scanning}
                 onPress={() => void openPhoto()}
                 style={[styles.uploadButton, { borderColor: colors.text }]}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>Photo</Text>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>Choose Photo</Text>
               </Pressable>
               <Pressable
-                disabled={extracting || autoSaving}
+                disabled={extracting || autoSaving || scanning}
                 onPress={() => void openDocument()}
                 style={[styles.uploadButton, { borderColor: colors.text }]}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>PDF / File</Text>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>Choose PDF / File</Text>
               </Pressable>
             </View>
           ) : null}
@@ -491,7 +521,7 @@ export default function CaptureTaxWorkReceiptScreen() {
           <PrimaryButton
             label={saving ? 'SAVING…' : 'DONE'}
             onPress={() => void save()}
-            disabled={saving || extracting || autoSaving}
+            disabled={saving || extracting || autoSaving || scanning}
           />
         </View>
       </ScrollView>

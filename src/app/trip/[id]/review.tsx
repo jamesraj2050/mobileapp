@@ -2,11 +2,20 @@ import * as Print from 'expo-print';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { BrandStrip } from '@/components/brand-strip';
-import { PrimaryButton, Screen, SecondaryButton } from '@/components/ui-kit';
-import { Spacing } from '@/constants/theme';
+import { PrimaryButton, Screen } from '@/components/ui-kit';
+import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
@@ -38,6 +47,8 @@ export default function ReviewTripScreen() {
   const trip = getTrip(id);
   const router = useRouter();
   const colors = useTheme();
+  const { width } = useWindowDimensions();
+  const columnWidth = Math.min(Math.min(560, MaxContentWidth), width - Spacing.four * 2);
   const [finishing, setFinishing] = useState(false);
   const [statementBusy, setStatementBusy] = useState(false);
   const [statementUri, setStatementUri] = useState<string | null>(null);
@@ -182,100 +193,103 @@ export default function ReviewTripScreen() {
     <Screen>
       <Stack.Screen options={{ headerShown: false }} />
       <ScrollView contentContainerStyle={styles.content}>
-        <BrandStrip title="Review Trip" onHome={() => router.navigate('/')} />
-        <Text style={[styles.route, { color: colors.text }]}>
-          {trip.from} → {trip.to}
-        </Text>
-        <Text style={[styles.dates, { color: colors.textSecondary }]}>
-          {formatDateRange(trip.startDate, trip.endDate)}
-        </Text>
-
-        <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
-          Total expenses
-        </Text>
-        <Text style={[styles.total, { color: colors.text }]}>{formatMoney(total)}</Text>
-
-        <View style={styles.stats}>
-          <Stat label="Expenses" value={String(counts.expenses)} />
-          <Stat label="Receipts" value={String(counts.receipts)} />
-          <Stat label="Missing receipts" value={String(counts.missing)} />
-        </View>
-
-        {counts.missing > 0 ? (
-          <Text style={styles.warning}>
-            ⚠ {counts.missing === 1 ? 'One receipt is missing' : `${counts.missing} receipts are missing`}
-          </Text>
-        ) : (
-          <Text style={[styles.ok, { color: '#1B8A4A' }]}>✓ All receipts attached</Text>
-        )}
-
-        <View style={styles.actions}>
-          <SecondaryButton
-            label="VIEW EXPENSES"
-            onPress={() => router.back()}
+        <View style={[styles.column, { width: columnWidth }]}>
+          <BrandStrip
+            title="Review Trip"
+            onBack={() => router.replace(`/trip/${trip.id}`)}
           />
-          <View style={styles.gap} />
-          {trip.status === 'active' ? (
-            <PrimaryButton
-              label={finishing ? 'FINISHING…' : 'FINISH TRIP'}
-              onPress={onFinish}
-              disabled={finishing}
-            />
+          <Text style={[styles.route, { color: colors.text }]}>
+            {trip.from} → {trip.to}
+          </Text>
+          <Text style={[styles.dates, { color: colors.textSecondary }]}>
+            {formatDateRange(trip.startDate, trip.endDate)}
+          </Text>
+
+          <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
+            Total expenses
+          </Text>
+          <Text style={[styles.total, { color: colors.text }]}>{formatMoney(total)}</Text>
+
+          <View style={styles.stats}>
+            <Stat label="Expenses" value={String(counts.expenses)} />
+            <Stat label="Receipts" value={String(counts.receipts)} />
+            <Stat label="Missing receipts" value={String(counts.missing)} />
+          </View>
+
+          {counts.missing > 0 ? (
+            <Text style={styles.warning}>
+              ⚠{' '}
+              {counts.missing === 1
+                ? 'One receipt is missing'
+                : `${counts.missing} receipts are missing`}
+            </Text>
           ) : (
-            <>
-              <Text style={[styles.finished, { color: '#1B8A4A' }]}>
-                ✓ Trip finished. Trip report ready.
-              </Text>
-              <View style={styles.finalActionRow}>
-                <Pressable
-                  onPress={() => router.replace('/')}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.finalActionButton,
-                    styles.closeButton,
-                    pressed && styles.finalActionPressed,
-                  ]}>
-                  <Text style={styles.closeButtonText}>CLOSE TRIP</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => void downloadStatement()}
-                  disabled={statementBusy}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.finalActionButton,
-                    styles.downloadButton,
-                    pressed && styles.finalActionPressed,
-                    statementBusy && styles.finalActionDisabled,
-                  ]}>
-                  <Text style={styles.downloadButtonText}>
-                    {statementBusy ? 'PREPARING…' : 'DOWNLOAD REPORT'}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => void shareStatement()}
-                  disabled={statementBusy}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.finalActionButton,
-                    styles.shareButton,
-                    pressed && styles.finalActionPressed,
-                    statementBusy && styles.finalActionDisabled,
-                  ]}>
-                  <Text style={styles.shareButtonText}>SHARE REPORT</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => void handleSignOut()}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.finalActionButton,
-                    styles.signOutButton,
-                    pressed && styles.signOutPressed,
-                  ]}>
-                  <Text style={styles.signOutText}>SIGN OUT</Text>
-                </Pressable>
-              </View>
-            </>
+            <Text style={[styles.ok, { color: '#1B8A4A' }]}>✓ All receipts attached</Text>
           )}
+
+          <View style={styles.actions}>
+            {trip.status === 'active' ? (
+              <PrimaryButton
+                label={finishing ? 'FINISHING…' : 'FINISH TRIP'}
+                onPress={onFinish}
+                disabled={finishing}
+              />
+            ) : (
+              <>
+                <Text style={[styles.finished, { color: '#1B8A4A' }]}>
+                  ✓ Trip finished. Trip report ready.
+                </Text>
+                <View style={styles.finalActionRow}>
+                  <Pressable
+                    onPress={() => router.replace('/')}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [
+                      styles.finalActionButton,
+                      styles.closeButton,
+                      pressed && styles.finalActionPressed,
+                    ]}>
+                    <Text style={styles.closeButtonText}>CLOSE TRIP</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void downloadStatement()}
+                    disabled={statementBusy}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [
+                      styles.finalActionButton,
+                      styles.downloadButton,
+                      pressed && styles.finalActionPressed,
+                      statementBusy && styles.finalActionDisabled,
+                    ]}>
+                    <Text style={styles.downloadButtonText}>
+                      {statementBusy ? 'PREPARING…' : 'DOWNLOAD REPORT'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void shareStatement()}
+                    disabled={statementBusy}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [
+                      styles.finalActionButton,
+                      styles.shareButton,
+                      pressed && styles.finalActionPressed,
+                      statementBusy && styles.finalActionDisabled,
+                    ]}>
+                    <Text style={styles.shareButtonText}>SHARE REPORT</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void handleSignOut()}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [
+                      styles.finalActionButton,
+                      styles.signOutButton,
+                      pressed && styles.signOutPressed,
+                    ]}>
+                    <Text style={styles.signOutText}>SIGN OUT</Text>
+                  </Pressable>
+                </View>
+              </>
+            )}
+          </View>
         </View>
       </ScrollView>
     </Screen>
@@ -296,6 +310,11 @@ const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
     padding: Spacing.four,
+    alignItems: 'center',
+  },
+  column: {
+    flexGrow: 1,
+    maxWidth: Math.min(560, MaxContentWidth),
   },
   centered: {
     flex: 1,
@@ -346,9 +365,6 @@ const styles = StyleSheet.create({
   actions: {
     marginTop: 'auto',
     paddingBottom: Spacing.four,
-  },
-  gap: {
-    height: Spacing.three,
   },
   finished: {
     textAlign: 'center',

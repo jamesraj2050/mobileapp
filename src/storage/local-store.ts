@@ -149,6 +149,30 @@ export async function insertLocalExpense(
   return next;
 }
 
+export async function deleteLocalExpense(
+  userId: string,
+  tripId: string,
+  expenseId: string
+): Promise<Trip[]> {
+  const trips = await loadLocalTrips(userId);
+  const trip = trips.find((candidate) => candidate.id === tripId);
+  const expense = trip?.expenses.find((candidate) => candidate.id === expenseId);
+  if (!trip || !expense) return trips;
+
+  await deleteManagedReceiptCopies(userId, [{ ...trip, expenses: [expense] }]);
+  const next = trips.map((candidate) =>
+    candidate.id === tripId
+      ? {
+          ...candidate,
+          expenses: candidate.expenses.filter((item) => item.id !== expenseId),
+          updatedAt: nowIso(),
+        }
+      : candidate
+  );
+  await saveLocalTrips(userId, next);
+  return next;
+}
+
 export async function updateLocalExpense(
   userId: string,
   tripId: string,

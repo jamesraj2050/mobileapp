@@ -4,6 +4,7 @@ import {
   loadAuthSession,
   saveAuthSession,
 } from '@/auth/session';
+import { Platform } from 'react-native';
 
 function apiBaseUrl(): string {
   const base = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '');
@@ -42,6 +43,44 @@ function mapSession(payload: SessionResponse): AuthSession {
   };
 }
 
+async function publicAuthRequest<T>(
+  path: string,
+  body: Record<string, string>
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl()}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Network error';
+    throw new ApiError(0, message);
+  }
+  const payload = (await response.json().catch(() => null)) as
+    | (T & { error?: string })
+    | { error?: string }
+    | null;
+  if (!response.ok || !payload) {
+    throw new ApiError(
+      response.status,
+      payload?.error || `Authentication request failed (${response.status})`
+    );
+  }
+  return payload as T;
+}
+
+async function saveSessionResponse(
+  path: string,
+  body: Record<string, string>
+): Promise<AuthSession> {
+  const payload = await publicAuthRequest<SessionResponse>(path, body);
+  const session = mapSession(payload);
+  await saveAuthSession(session);
+  return session;
+}
+
 export async function createApplicationSession(googleIdToken: string): Promise<AuthSession> {
   const response = await fetch(`${apiBaseUrl()}/auth/session`, {
     method: 'POST',
@@ -60,6 +99,45 @@ export async function createApplicationSession(googleIdToken: string): Promise<A
   const session = mapSession(payload);
   await saveAuthSession(session);
   return session;
+}
+
+export type EmailOtpChallenge = {
+  challengeId: string;
+  expiresAt: string;
+  message?: string;
+};
+
+export async function requestEmailRegistration(input: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<EmailOtpChallenge> {
+  return publicAuthRequest('/auth/register/request-otp', input);
+}
+
+export async function verifyEmailRegistration(
+  challengeId: string,
+  otp: string
+): Promise<AuthSession> {
+  return saveSessionResponse('/auth/register/verify', { challengeId, otp });
+}
+
+export async function signInWithEmailPassword(
+  email: string,
+  password: string
+): Promise<AuthSession> {
+  return saveSessionResponse('/auth/login/password', { email, password });
+}
+
+export async function requestEmailLoginOtp(email: string): Promise<EmailOtpChallenge> {
+  return publicAuthRequest('/auth/login/request-otp', { email });
+}
+
+export async function verifyEmailLoginOtp(
+  challengeId: string,
+  otp: string
+): Promise<AuthSession> {
+  return saveSessionResponse('/auth/login/verify-otp', { challengeId, otp });
 }
 
 let refreshInFlight: Promise<AuthSession> | null = null;
@@ -183,6 +261,13 @@ export async function deleteRemoteTrip(tripId: string): Promise<void> {
   await request<{ ok: true }>(`/trips/${encodeURIComponent(tripId)}`, {
     method: 'DELETE',
   });
+}
+
+export async function deleteRemoteExpense(tripId: string, expenseId: string): Promise<void> {
+  await request<{ ok: true }>(
+    `/trips/${encodeURIComponent(tripId)}/expenses/${encodeURIComponent(expenseId)}`,
+    { method: 'DELETE' }
+  );
 }
 
 type RemoteExpense = {
@@ -542,7 +627,11 @@ export async function resolveReceiptViewUri(input: {
   receiptKey?: string | null;
 }): Promise<{ uri: string; isPdf: boolean }> {
   const local = input.localReceiptUri || input.receiptUri;
-  if (local && (local.startsWith('file:') || local.startsWith('content:') || local.startsWith('blob:'))) {
+  const isUsableLocalUri =
+    local?.startsWith('blob:') ||
+    (Platform.OS !== 'web' &&
+      (local?.startsWith('file:') || local?.startsWith('content:')));
+  if (local && isUsableLocalUri) {
     return { uri: local, isPdf: isPdfMimeOrUri(null, local) };
   }
 

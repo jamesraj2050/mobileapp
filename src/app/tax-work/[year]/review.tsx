@@ -155,7 +155,7 @@ export default function TaxWorkYearReviewScreen() {
         <View style={{ width: contentWidth }}>
           <BrandStrip
             title={`Review ${year || new Date().getFullYear()}`}
-            onHome={() => router.replace('/')}
+            onBack={() => router.replace(`/tax-work/${year}`)}
             onBusinessTravel={() => router.replace('/')}
             onTaxWork={() => router.replace('/tax-work')}
             onSignOut={() => void handleSignOut()}

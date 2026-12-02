@@ -3,6 +3,7 @@ export type SqlValue = string | number | null;
 export type QueryResult = {
   columns: string[];
   rows: Record<string, SqlValue>[];
+  affectedRows: number;
 };
 
 type PipelineResult = {
@@ -101,7 +102,11 @@ export async function execute(
     return obj;
   });
 
-  return { columns, rows };
+  return {
+    columns,
+    rows,
+    affectedRows: result?.affected_row_count ?? 0,
+  };
 }
 
 export async function executeBatch(

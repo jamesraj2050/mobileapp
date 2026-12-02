@@ -31,7 +31,7 @@ import { formatDateShort, formatMoney, syncGlyph } from '@/utils/format';
 export default function TripExpensesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { session } = useAuth();
-  const { getTrip, refresh } = useTrips();
+  const { deleteExpense, getTrip, refresh } = useTrips();
   const fromContext = getTrip(id);
   const [fallbackTrip, setFallbackTrip] = useState<Trip | null>(null);
   const [loadingFallback, setLoadingFallback] = useState(true);
@@ -42,6 +42,7 @@ export default function TripExpensesScreen() {
   } | null>(null);
   const [openingReceipt, setOpeningReceipt] = useState(false);
   const [downloadingReceiptId, setDownloadingReceiptId] = useState<string | null>(null);
+  const [deletingExpenseId, setDeletingExpenseId] = useState<string | null>(null);
   const router = useRouter();
   const colors = useTheme();
   const { width } = useWindowDimensions();
@@ -154,6 +155,9 @@ export default function TripExpensesScreen() {
 
       if (Platform.OS === 'web') {
         const response = await fetch(resolved.uri);
+        if (!response.ok) {
+          throw new Error('Could not prepare the receipt download');
+        }
         const blob = await response.blob();
         const extension = resolved.isPdf
           ? 'pdf'
@@ -169,10 +173,17 @@ export default function TripExpensesScreen() {
           .replace(/^-|-$/g, '');
         link.href = downloadUrl;
         link.download = `${expenseType}-${expense.date}-${expense.id.slice(0, 8)}.${extension}`;
+        link.style.display = 'none';
         document.body.appendChild(link);
         link.click();
         link.remove();
-        URL.revokeObjectURL(downloadUrl);
+        // Revoking immediately can cancel downloads in Chrome/Safari.
+        globalThis.setTimeout(() => {
+          URL.revokeObjectURL(downloadUrl);
+          if (resolved.uri.startsWith('blob:')) {
+            URL.revokeObjectURL(resolved.uri);
+          }
+        }, 30_000);
         return;
       }
 
@@ -195,6 +206,37 @@ export default function TripExpensesScreen() {
     }
   };
 
+  const removeExpense = async (expense: Expense) => {
+    setDeletingExpenseId(expense.id);
+    try {
+      await deleteExpense(trip.id, expense.id);
+    } catch (error) {
+      Alert.alert(
+        'Could not delete expense',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setDeletingExpenseId(null);
+    }
+  };
+
+  const confirmDeleteExpense = (expense: Expense) => {
+    const message =
+      'Do you want to delete this entry? Its stored receipt will also be deleted. This cannot be undone.';
+    if (Platform.OS === 'web') {
+      if (globalThis.confirm(message)) void removeExpense(expense);
+      return;
+    }
+    Alert.alert('Delete expense?', message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => void removeExpense(expense),
+      },
+    ]);
+  };
+
   return (
     <Screen>
       <Stack.Screen options={{ headerShown: false }} />
@@ -203,7 +245,7 @@ export default function TripExpensesScreen() {
         <View style={[styles.column, { width: columnWidth }]}>
           <BrandStrip
             title={title}
-            onHome={() => router.navigate('/')}
+            onBack={() => router.replace('/')}
             actionLabel="Review"
             onAction={() => router.push(`/trip/${trip.id}/review`)}
           />
@@ -238,35 +280,49 @@ export default function TripExpensesScreen() {
             const receiptAvailable = hasReceipt(expense);
             return (
               <View key={expense.id} style={styles.expenseRow}>
-                <View style={styles.dateCol}>
-                  <Text style={[styles.dateText, { color: colors.textSecondary }]}>
-                    {formatDateShort(expense.date)}
-                  </Text>
-                </View>
-                <Text style={styles.icon}>{meta.icon}</Text>
-                <View style={styles.expenseMid}>
-                  <Text style={[styles.expenseLabel, { color: colors.text }]} numberOfLines={2}>
-                    {buildExpenseDescription(
-                      expense.type,
-                      expense.details ?? {},
-                      expense.description
-                    ) || meta.label}
-                  </Text>
-                  {expense.receiptUploadStatus === 'pending' ||
-                  expense.receiptUploadStatus === 'failed' ||
-                  expense.receiptUploadStatus === 'syncing' ? (
-                    <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
-                      {expense.receiptUploadStatus === 'syncing'
-                        ? 'Uploading receipt…'
-                        : expense.receiptUploadStatus === 'failed'
-                          ? 'Receipt upload will retry'
-                          : 'Receipt upload pending'}
+                <Pressable
+                  onPress={() => confirmDeleteExpense(expense)}
+                  disabled={trip.status !== 'active' || deletingExpenseId === expense.id}
+                  accessibilityRole={trip.status === 'active' ? 'button' : undefined}
+                  accessibilityLabel={
+                    trip.status === 'active'
+                      ? `Delete ${meta.label} expense ${formatMoney(expense.amount)}`
+                      : undefined
+                  }
+                  style={({ pressed }) => [
+                    styles.expenseMain,
+                    pressed && trip.status === 'active' && styles.expenseMainPressed,
+                  ]}>
+                  <View style={styles.dateCol}>
+                    <Text style={[styles.dateText, { color: colors.textSecondary }]}>
+                      {formatDateShort(expense.date)}
                     </Text>
-                  ) : null}
-                </View>
-                <Text style={[styles.amount, { color: colors.text }]}>
-                  {formatMoney(expense.amount)}
-                </Text>
+                  </View>
+                  <Text style={styles.icon}>{meta.icon}</Text>
+                  <View style={styles.expenseMid}>
+                    <Text style={[styles.expenseLabel, { color: colors.text }]} numberOfLines={2}>
+                      {buildExpenseDescription(
+                        expense.type,
+                        expense.details ?? {},
+                        expense.description
+                      ) || meta.label}
+                    </Text>
+                    {expense.receiptUploadStatus === 'pending' ||
+                    expense.receiptUploadStatus === 'failed' ||
+                    expense.receiptUploadStatus === 'syncing' ? (
+                      <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                        {expense.receiptUploadStatus === 'syncing'
+                          ? 'Uploading receipt…'
+                          : expense.receiptUploadStatus === 'failed'
+                            ? 'Receipt upload will retry'
+                            : 'Receipt upload pending'}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Text style={[styles.amount, { color: colors.text }]}>
+                    {deletingExpenseId === expense.id ? '…' : formatMoney(expense.amount)}
+                  </Text>
+                </Pressable>
                 {receiptAvailable ? (
                   <Pressable
                     onPress={() => void openReceipt(expense)}
@@ -398,6 +454,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
     gap: 6,
+  },
+  expenseMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 8,
+  },
+  expenseMainPressed: {
+    opacity: 0.6,
   },
   dateCol: {
     width: 52,

@@ -107,7 +107,7 @@ export default function TaxWorkYearScreen() {
           <BrandStrip
             title={`Tax year: ${year || new Date().getFullYear()}`}
             onTitlePress={() => router.replace('/tax-work')}
-            onHome={() => router.replace('/')}
+            onBack={() => router.replace('/tax-work')}
             onBusinessTravel={() => router.replace('/')}
             onTaxWork={() => router.replace('/tax-work')}
             onSignOut={() => void handleSignOut()}

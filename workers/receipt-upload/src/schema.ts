@@ -128,6 +128,59 @@ export async function ensureSchema(databaseUrl: string, authToken: string): Prom
           sql: `CREATE INDEX IF NOT EXISTS idx_app_sessions_refresh
             ON app_sessions(refresh_token_hash)`,
         },
+        {
+          sql: `CREATE TABLE IF NOT EXISTS email_credentials (
+            user_id TEXT PRIMARY KEY NOT NULL,
+            email TEXT UNIQUE COLLATE NOCASE NOT NULL,
+            password_hash TEXT NOT NULL,
+            verified_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )`,
+        },
+        {
+          sql: `CREATE INDEX IF NOT EXISTS idx_email_credentials_email
+            ON email_credentials(email)`,
+        },
+        {
+          sql: `CREATE TABLE IF NOT EXISTS email_auth_challenges (
+            id TEXT PRIMARY KEY NOT NULL,
+            email TEXT COLLATE NOCASE NOT NULL,
+            purpose TEXT NOT NULL,
+            otp_hash TEXT NOT NULL,
+            password_hash TEXT,
+            name TEXT,
+            ip_hash TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            consumed_at TEXT,
+            created_at TEXT NOT NULL
+          )`,
+        },
+        {
+          sql: `CREATE INDEX IF NOT EXISTS idx_email_challenges_email_created
+            ON email_auth_challenges(email, created_at DESC)`,
+        },
+        {
+          sql: `CREATE INDEX IF NOT EXISTS idx_email_challenges_ip_created
+            ON email_auth_challenges(ip_hash, created_at DESC)`,
+        },
+        {
+          sql: `CREATE TABLE IF NOT EXISTS password_login_attempts (
+            id TEXT PRIMARY KEY NOT NULL,
+            email_hash TEXT NOT NULL,
+            ip_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          )`,
+        },
+        {
+          sql: `CREATE INDEX IF NOT EXISTS idx_password_attempts_email_created
+            ON password_login_attempts(email_hash, created_at DESC)`,
+        },
+        {
+          sql: `CREATE INDEX IF NOT EXISTS idx_password_attempts_ip_created
+            ON password_login_attempts(ip_hash, created_at DESC)`,
+        },
       ]);
 
       await addColumnIfMissing(databaseUrl, authToken, 'trips', 'user_id', 'TEXT');

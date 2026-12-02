@@ -13,8 +13,8 @@ import {
 } from 'react-native';
 
 import { BrandStrip } from '@/components/brand-strip';
-import { PrimaryButton, Screen } from '@/components/ui-kit';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { Screen } from '@/components/ui-kit';
+import { Brand, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useTaxWork } from '@/context/tax-work-context';
 import { useTheme } from '@/hooks/use-theme';
@@ -118,19 +118,15 @@ export default function TaxWorkReceiptsScreen() {
       <ScrollView contentContainerStyle={styles.page}>
         <View style={{ width: contentWidth }}>
           <BrandStrip
-            title="Select Tax Year"
+            title="Tax/Work Receipts"
             onHome={() => router.replace('/')}
             onBusinessTravel={() => router.replace('/')}
             onTaxWork={() => undefined}
             onSignOut={() => void handleSignOut()}
           />
-          <Text style={[styles.intro, { color: colors.textSecondary }]}>
-            Keep your work and tax-related receipts organized by year.
-          </Text>
-          <PrimaryButton
-            label="+  CAPTURE RECEIPT"
-            onPress={() => router.push('/tax-work/capture')}
-          />
+          <View style={styles.sectionBanner}>
+            <Text style={styles.sectionBannerText}>SELECT TAX YEAR</Text>
+          </View>
           {syncing ? (
             <Text style={[styles.sync, { color: colors.textSecondary }]}>Syncing…</Text>
           ) : null}
@@ -266,7 +262,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.four,
   },
-  intro: { fontSize: 15, lineHeight: 21, marginBottom: Spacing.three },
+  sectionBanner: {
+    backgroundColor: Brand.primary,
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  sectionBannerText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
   sync: { fontSize: 12, textAlign: 'right', marginTop: Spacing.two },
   loading: { marginTop: Spacing.five },
   error: { color: '#B00020', marginTop: Spacing.four },

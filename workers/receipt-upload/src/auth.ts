@@ -259,6 +259,37 @@ export async function getOrCreateUser(
     };
   }
 
+  // A verified Google sign-in may attach to an account that was originally
+  // created with email. Preserve its user ID so trips and receipts stay linked.
+  if (
+    claims.email &&
+    (claims.email_verified === true || claims.email_verified === 'true')
+  ) {
+    const emailAccount = await execute(
+      databaseUrl,
+      authToken,
+      `SELECT id, google_sub, email, name
+       FROM users
+       WHERE lower(email) = lower(?) AND google_sub LIKE 'email:%'
+       LIMIT 1`,
+      [claims.email]
+    );
+    if (emailAccount.rows[0]) {
+      const row = emailAccount.rows[0];
+      const id = String(row.id);
+      const name = claims.name ?? (row.name == null ? null : String(row.name));
+      await execute(
+        databaseUrl,
+        authToken,
+        `UPDATE users
+         SET google_sub = ?, email = ?, name = ?, updated_at = ?
+         WHERE id = ?`,
+        [claims.sub, claims.email, name, now, id]
+      );
+      return { id, googleSub: claims.sub, email: claims.email, name };
+    }
+  }
+
   const id = crypto.randomUUID();
   await execute(
     databaseUrl,

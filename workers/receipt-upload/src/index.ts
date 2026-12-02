@@ -5,6 +5,9 @@
  *   TURSO_DATABASE_URL
  *   TURSO_AUTH_TOKEN
  *   GOOGLE_CLIENT_IDS   (comma-separated iOS/Android/Web client IDs)
+ *   RESEND_API_KEY      (Resend sending API key)
+ *   EMAIL_FROM          (verified sender, for example TTR <login@example.com>)
+ *   OTP_SECRET          (at least 32 random bytes; never expose to the app)
  *   GEMINI_API_KEY      (Google AI Studio key for receipt extraction)
  *
  * Optional vars:
@@ -25,6 +28,13 @@ import {
   verifyGoogleIdToken,
   type AuthUser,
 } from './auth';
+import {
+  requestLoginOtp,
+  requestRegistrationOtp,
+  signInWithPassword,
+  verifyLoginOtp,
+  verifyRegistrationOtp,
+} from './email-auth';
 import { extractReceiptWithGemini, sniffReceiptMime } from './gemini';
 import { ensureSchema } from './schema';
 import { execute, type SqlValue } from './turso';
@@ -34,6 +44,9 @@ export interface Env {
   TURSO_DATABASE_URL: string;
   TURSO_AUTH_TOKEN: string;
   GOOGLE_CLIENT_IDS: string;
+  RESEND_API_KEY: string;
+  EMAIL_FROM: string;
+  OTP_SECRET: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   /** Deprecated shared secret — ignored for authenticated routes. */
@@ -622,6 +635,11 @@ export default {
           endpoints: [
             'GET /health',
             'POST /auth/session',
+            'POST /auth/register/request-otp',
+            'POST /auth/register/verify',
+            'POST /auth/login/password',
+            'POST /auth/login/request-otp',
+            'POST /auth/login/verify-otp',
             'POST /auth/refresh',
             'POST /auth/logout',
             'GET /me',
@@ -664,6 +682,114 @@ export default {
           ...tokens,
           user: { id: user.id, email: user.email, name: user.name },
         }, 201);
+      }
+
+      if (request.method === 'POST' && path === '/auth/register/request-otp') {
+        requireTurso(env);
+        await ensureSchema(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN);
+        const body = (await request.json()) as {
+          email?: string;
+          password?: string;
+          name?: string;
+        };
+        if (!body.email || !body.password || !body.name) {
+          return errorResponse(400, 'Name, email and password are required');
+        }
+        const challenge = await requestRegistrationOtp(env, {
+          email: body.email,
+          password: body.password,
+          name: body.name,
+          requestIp: request.headers.get('CF-Connecting-IP') ?? '',
+        });
+        return json(challenge, 201);
+      }
+
+      if (request.method === 'POST' && path === '/auth/register/verify') {
+        requireTurso(env);
+        await ensureSchema(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN);
+        const body = (await request.json()) as {
+          challengeId?: string;
+          otp?: string;
+        };
+        if (!body.challengeId || !body.otp) {
+          return errorResponse(400, 'Verification code is required');
+        }
+        const user = await verifyRegistrationOtp(env, {
+          challengeId: body.challengeId,
+          otp: body.otp,
+        });
+        const tokens = await createAppSession(
+          env.TURSO_DATABASE_URL,
+          env.TURSO_AUTH_TOKEN,
+          user
+        );
+        return json({
+          ...tokens,
+          user: { id: user.id, email: user.email, name: user.name },
+        }, 201);
+      }
+
+      if (request.method === 'POST' && path === '/auth/login/password') {
+        requireTurso(env);
+        await ensureSchema(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN);
+        const body = (await request.json()) as { email?: string; password?: string };
+        if (!body.email || !body.password) {
+          return errorResponse(400, 'Email and password are required');
+        }
+        const user = await signInWithPassword(env, {
+          email: body.email,
+          password: body.password,
+          requestIp: request.headers.get('CF-Connecting-IP') ?? '',
+        });
+        const tokens = await createAppSession(
+          env.TURSO_DATABASE_URL,
+          env.TURSO_AUTH_TOKEN,
+          user
+        );
+        return json({
+          ...tokens,
+          user: { id: user.id, email: user.email, name: user.name },
+        });
+      }
+
+      if (request.method === 'POST' && path === '/auth/login/request-otp') {
+        requireTurso(env);
+        await ensureSchema(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN);
+        const body = (await request.json()) as { email?: string };
+        if (!body.email) return errorResponse(400, 'Email is required');
+        const challenge = await requestLoginOtp(env, {
+          email: body.email,
+          requestIp: request.headers.get('CF-Connecting-IP') ?? '',
+        });
+        return json({
+          ...challenge,
+          message: 'If an account exists, a sign-in code has been emailed',
+        });
+      }
+
+      if (request.method === 'POST' && path === '/auth/login/verify-otp') {
+        requireTurso(env);
+        await ensureSchema(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN);
+        const body = (await request.json()) as {
+          challengeId?: string;
+          otp?: string;
+        };
+        if (!body.challengeId || !body.otp) {
+          return errorResponse(400, 'Verification code is required');
+        }
+        const user = await verifyLoginOtp(env, {
+          challengeId: body.challengeId,
+          otp: body.otp,
+        });
+        const tokens = await createAppSession(
+          env.TURSO_DATABASE_URL,
+          env.TURSO_AUTH_TOKEN,
+          user
+        );
+        return json({
+          ...tokens,
+          user: { id: user.id, email: user.email, name: user.name },
+        });
       }
 
       if (request.method === 'POST' && path === '/auth/refresh') {

@@ -135,7 +135,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   disabled: {
-    opacity: 0.45,
+    opacity: 0.68,
   },
   pressed: {
     opacity: 0.85,

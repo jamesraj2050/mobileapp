@@ -1,4 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
+import { scanDocument } from 'expo-document-scanner';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -7,6 +8,7 @@ import {
   Alert,
   Animated,
   Easing,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -66,6 +68,7 @@ export default function AddExpenseScreen() {
   const [receiptMime, setReceiptMime] = useState<string | null>(null);
   const [receiptName, setReceiptName] = useState('receipt');
   const [detectedAmount, setDetectedAmount] = useState<number | null>(null);
+  const [scanning, setScanning] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractHint, setExtractHint] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -212,16 +215,39 @@ export default function AddExpenseScreen() {
       Alert.alert('Camera needed', 'Allow camera access to scan receipts.');
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({
-      quality: 0.8,
-      allowsEditing: false,
-    });
-    if (result.canceled || !result.assets[0]) return;
-    attachReceipt(
-      result.assets[0].uri,
-      result.assets[0].mimeType ?? 'image/jpeg',
-      result.assets[0].fileName ?? 'receipt.jpg'
-    );
+    setScanning(true);
+    try {
+      if (Platform.OS !== 'web') {
+        const result = await scanDocument({
+          quality: 0.92,
+          maxNumDocuments: 1,
+          galleryImportAllowed: false,
+          includePdf: false,
+          scannerMode: 'full',
+        });
+        const page = result.pages[0];
+        if (page) attachReceipt(page.uri, 'image/jpeg', 'receipt-scan.jpg');
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        quality: 0.8,
+        allowsEditing: false,
+      });
+      if (result.canceled || !result.assets[0]) return;
+      attachReceipt(
+        result.assets[0].uri,
+        result.assets[0].mimeType ?? 'image/jpeg',
+        result.assets[0].fileName ?? 'receipt.jpg'
+      );
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : '';
+      if (!/cancel/i.test(message)) {
+        Alert.alert('Could not scan receipt', 'Please try again or choose a photo.');
+      }
+    } finally {
+      setScanning(false);
+    }
   };
 
   const openPhotoLibrary = async () => {
@@ -293,14 +319,14 @@ export default function AddExpenseScreen() {
         <View style={[styles.column, { width: columnWidth }]}>
           <BrandStrip
             title="Add Expense"
-            onHome={() => router.navigate('/')}
+            onBack={() => router.replace(`/trip/${trip.id}`)}
           />
         <FieldLabel>Receipt</FieldLabel>
-        {extracting ? (
+        {extracting || scanning ? (
           <View
             accessible
             accessibilityRole="progressbar"
-            accessibilityLabel="Reading receipt"
+            accessibilityLabel={scanning ? 'Opening receipt scanner' : 'Reading receipt'}
             style={styles.readingProgress}>
             <Animated.View
               style={[
@@ -313,7 +339,9 @@ export default function AddExpenseScreen() {
                 },
               ]}
             />
-            <Text style={styles.readingProgressText}>READING RECEIPT…</Text>
+            <Text style={styles.readingProgressText}>
+              {scanning ? 'OPENING SCANNER…' : 'READING RECEIPT…'}
+            </Text>
           </View>
         ) : (
           <PrimaryButton label="📷 SCAN RECEIPT" onPress={() => void openCamera()} />
@@ -387,7 +415,7 @@ export default function AddExpenseScreen() {
           <Text style={[styles.ocrHint, { color: colors.textSecondary }]}>{extractHint}</Text>
         ) : null}
 
-        <FieldLabel>Type</FieldLabel>
+        <FieldLabel>SELECT TYPE</FieldLabel>
         <View style={styles.typeGrid}>
           {EXPENSE_TYPES.map((option) => {
             const selected = option.value === type;

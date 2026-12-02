@@ -11,10 +11,11 @@ import {
 import { AppState } from 'react-native';
 
 import { useAuth } from '@/context/auth-context';
-import { ApiError, deleteRemoteTrip } from '@/services/api';
+import { ApiError, deleteRemoteExpense, deleteRemoteTrip } from '@/services/api';
 import { runBackgroundSync } from '@/services/sync';
 import {
   clearLegacySharedTrips,
+  deleteLocalExpense,
   deleteLocalTrip,
   insertLocalExpense,
   insertLocalTrip,
@@ -56,6 +57,7 @@ type TripContextValue = {
       receiptDetectedAmount?: number | null;
     }
   ) => Promise<Expense | null>;
+  deleteExpense: (tripId: string, expenseId: string) => Promise<void>;
   /** Fast path: camera/file → local save → background sync. */
   saveReceiptExpense: (input: {
     tripId: string;
@@ -298,6 +300,26 @@ export function TripProvider({ children }: { children: ReactNode }) {
     [userId, syncNow]
   );
 
+  const deleteExpense = useCallback(
+    async (tripId: string, expenseId: string) => {
+      if (!userId) {
+        throw new Error('Sign in required');
+      }
+
+      await syncNow();
+      try {
+        await deleteRemoteExpense(tripId, expenseId);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404) {
+          throw error;
+        }
+      }
+      const next = await deleteLocalExpense(userId, tripId, expenseId);
+      setTrips(next);
+    },
+    [userId, syncNow]
+  );
+
   const finishTrip = useCallback(
     async (tripId: string) => {
       if (!userId) {
@@ -359,6 +381,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       getTrip,
       createTrip,
       addExpense,
+      deleteExpense,
       saveReceiptExpense,
       deleteTrip,
       finishTrip,
@@ -373,6 +396,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       getTrip,
       createTrip,
       addExpense,
+      deleteExpense,
       saveReceiptExpense,
       deleteTrip,
       finishTrip,

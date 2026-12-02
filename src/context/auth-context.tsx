@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { NativeModules, Platform } from 'react-native';
+import { Platform } from 'react-native';
 
 import {
   clearAuthSession,
@@ -21,7 +21,13 @@ import {
 import {
   ApiError,
   createApplicationSession,
+  requestEmailLoginOtp,
+  requestEmailRegistration,
   revokeApplicationSession,
+  signInWithEmailPassword,
+  verifyEmailLoginOtp,
+  verifyEmailRegistration,
+  type EmailOtpChallenge,
 } from '@/services/api';
 import type { AuthSession } from '@/types/expense';
 
@@ -130,41 +136,11 @@ function agentLog(
   data: Record<string, unknown>,
   hypothesisId: string
 ): void {
-  logOAuthDiag(message, data);
-  // #region agent log
-  const payload = JSON.stringify({
-    sessionId: '7e5b01',
+  logOAuthDiag(message, {
     location,
-    message,
-    data,
-    timestamp: Date.now(),
     hypothesisId,
-    runId: 'post-fix',
+    ...data,
   });
-  const headers = {
-    'Content-Type': 'application/json',
-    'X-Debug-Session-Id': '7e5b01',
-  };
-  const ingestPath = '/ingest/0a45d84a-b160-4d87-9d50-39d0f82bc164';
-  fetch(`http://127.0.0.1:7782${ingestPath}`, {
-    method: 'POST',
-    headers,
-    body: payload,
-  }).catch(() => {});
-  try {
-    const scriptURL = NativeModules.SourceCode?.scriptURL as string | undefined;
-    const metroHost = scriptURL?.match(/^https?:\/\/([^:/]+)/)?.[1];
-    if (metroHost && metroHost !== '127.0.0.1' && metroHost !== 'localhost') {
-      fetch(`http://${metroHost}:7782${ingestPath}`, {
-        method: 'POST',
-        headers,
-        body: payload,
-      }).catch(() => {});
-    }
-  } catch {
-    /* Physical-device Metro host is best-effort. */
-  }
-  // #endregion
 }
 
 type AuthContextValue = {
@@ -173,6 +149,15 @@ type AuthContextValue = {
   signingIn: boolean;
   error: string | null;
   signIn: () => Promise<void>;
+  registerWithEmail: (input: {
+    name: string;
+    email: string;
+    password: string;
+  }) => Promise<EmailOtpChallenge | null>;
+  verifyEmailRegistration: (challengeId: string, otp: string) => Promise<boolean>;
+  signInWithEmailPassword: (email: string, password: string) => Promise<boolean>;
+  requestEmailLoginOtp: (email: string) => Promise<EmailOtpChallenge | null>;
+  verifyEmailLoginOtp: (challengeId: string, otp: string) => Promise<boolean>;
   signOut: () => Promise<void>;
   configured: boolean;
   /** Exact URI to add under Google Cloud → Web client → Authorized redirect URIs */
@@ -493,6 +478,84 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [configured, ids, promptAsync, request, finishWithAuthResult]);
 
+  const emailError = useCallback((errorValue: unknown) => {
+    setError(
+      errorValue instanceof ApiError || errorValue instanceof Error
+        ? errorValue.message
+        : 'Email authentication failed'
+    );
+  }, []);
+
+  const registerWithEmail = useCallback(
+    async (input: { name: string; email: string; password: string }) => {
+      setSigningIn(true);
+      setError(null);
+      try {
+        return await requestEmailRegistration(input);
+      } catch (errorValue) {
+        emailError(errorValue);
+        return null;
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [emailError]
+  );
+
+  const finishEmailSession = useCallback(
+    async (action: () => Promise<AuthSession>): Promise<boolean> => {
+      setSigningIn(true);
+      setError(null);
+      try {
+        const next = await action();
+        setSession(next);
+        return true;
+      } catch (errorValue) {
+        await clearAuthSession();
+        setSession(null);
+        emailError(errorValue);
+        return false;
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [emailError]
+  );
+
+  const verifyRegistration = useCallback(
+    (challengeId: string, otp: string) =>
+      finishEmailSession(() => verifyEmailRegistration(challengeId, otp)),
+    [finishEmailSession]
+  );
+
+  const emailPasswordSignIn = useCallback(
+    (email: string, password: string) =>
+      finishEmailSession(() => signInWithEmailPassword(email, password)),
+    [finishEmailSession]
+  );
+
+  const requestLoginOtp = useCallback(
+    async (email: string) => {
+      setSigningIn(true);
+      setError(null);
+      try {
+        return await requestEmailLoginOtp(email);
+      } catch (errorValue) {
+        emailError(errorValue);
+        return null;
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [emailError]
+  );
+
+  const verifyLoginOtp = useCallback(
+    (challengeId: string, otp: string) =>
+      finishEmailSession(() => verifyEmailLoginOtp(challengeId, otp)),
+    [finishEmailSession]
+  );
+
   const signOut = useCallback(async () => {
     const current = await loadAuthSession();
     if (current?.refreshToken) {
@@ -516,6 +579,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signingIn,
       error,
       signIn,
+      registerWithEmail,
+      verifyEmailRegistration: verifyRegistration,
+      signInWithEmailPassword: emailPasswordSignIn,
+      requestEmailLoginOtp: requestLoginOtp,
+      verifyEmailLoginOtp: verifyLoginOtp,
       signOut,
       configured,
       redirectUri: webRedirectUri ?? '',
@@ -526,6 +594,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signingIn,
       error,
       signIn,
+      registerWithEmail,
+      verifyRegistration,
+      emailPasswordSignIn,
+      requestLoginOtp,
+      verifyLoginOtp,
       signOut,
       configured,
       webRedirectUri,

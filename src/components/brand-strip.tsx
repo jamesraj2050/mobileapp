@@ -15,11 +15,13 @@ import { Spacing } from '@/constants/theme';
 type Props = {
   title?: string;
   onTitlePress?: () => void;
+  onBack?: () => void;
   onHome?: () => void;
   onSignOut?: () => void;
   onBusinessTravel?: () => void;
   onTaxWork?: () => void;
   onAdd?: () => void;
+  addLabel?: string;
   actionLabel?: string;
   onAction?: () => void;
   style?: ViewStyle;
@@ -29,11 +31,13 @@ type Props = {
 export function BrandStrip({
   title = 'Travel Expenses',
   onTitlePress,
+  onBack,
   onHome,
   onSignOut,
   onBusinessTravel,
   onTaxWork,
   onAdd,
+  addLabel,
   actionLabel,
   onAction,
   style,
@@ -42,7 +46,7 @@ export function BrandStrip({
   const [menuAnchor, setMenuAnchor] = useState({ left: 16, top: 64 });
   const homeButtonRef = useRef<View>(null);
   const [menuAnimation] = useState(() => new Animated.Value(0));
-  const hasNavigation = Boolean(onHome);
+  const hasNavigation = Boolean(onBack || onHome);
 
   useEffect(() => {
     if (!menuOpen) {
@@ -59,6 +63,10 @@ export function BrandStrip({
   }, [menuAnimation, menuOpen]);
 
   const handleHomePress = () => {
+    if (onBack) {
+      onBack();
+      return;
+    }
     if (onSignOut) {
       if (menuOpen) {
         setMenuOpen(false);
@@ -75,15 +83,19 @@ export function BrandStrip({
 
   return (
     <View style={[styles.strip, style]}>
-      {onHome ? (
+      {onBack || onHome ? (
         <View ref={homeButtonRef} collapsable={false}>
           <Pressable
             onPress={handleHomePress}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel={onSignOut ? 'Open account menu' : 'Go home'}
+            accessibilityLabel={
+              onBack ? 'Back to My Trips' : onSignOut ? 'Open account menu' : 'Go home'
+            }
             style={({ pressed }) => [styles.navButton, pressed && styles.pressed]}>
-            <Text style={styles.homeLabel}>⌂</Text>
+            <Text style={onBack ? styles.backLabel : styles.homeLabel}>
+              {onBack ? '‹' : '⌂'}
+            </Text>
           </Pressable>
         </View>
       ) : null}
@@ -179,9 +191,12 @@ export function BrandStrip({
           onPress={onAdd}
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel="Create new trip"
-          style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}>
-          <Text style={styles.addLabel}>+</Text>
+          accessibilityLabel={addLabel ?? 'Create new trip'}
+          style={({ pressed }) => [styles.addAction, pressed && styles.pressed]}>
+          {addLabel ? <Text style={styles.addHint}>{addLabel} →</Text> : null}
+          <View style={styles.addButton}>
+            <Text style={styles.addLabel}>+</Text>
+          </View>
         </Pressable>
       ) : null}
     </View>
@@ -229,6 +244,12 @@ const styles = StyleSheet.create({
     fontSize: 22,
     lineHeight: 24,
   },
+  backLabel: {
+    color: '#ffffff',
+    fontSize: 32,
+    lineHeight: 32,
+    marginTop: -2,
+  },
   addButton: {
     width: 36,
     height: 36,
@@ -236,6 +257,17 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  addAction: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  addHint: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
   },
   textAction: {
     marginLeft: 'auto',
