@@ -47,6 +47,7 @@ export function BrandStrip({
   const homeButtonRef = useRef<View>(null);
   const [menuAnimation] = useState(() => new Animated.Value(0));
   const hasNavigation = Boolean(onBack || onHome);
+  const stackAddOnSecondRow = Boolean(onAdd);
 
   useEffect(() => {
     if (!menuOpen) {
@@ -81,124 +82,145 @@ export function BrandStrip({
     onHome?.();
   };
 
-  return (
-    <View style={[styles.strip, style]}>
-      {onBack || onHome ? (
-        <View ref={homeButtonRef} collapsable={false}>
-          <Pressable
-            onPress={handleHomePress}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={
-              onBack ? 'Back to My Trips' : onSignOut ? 'Open account menu' : 'Go home'
-            }
-            style={({ pressed }) => [styles.navButton, pressed && styles.pressed]}>
-            <Text style={onBack ? styles.backLabel : styles.homeLabel}>
-              {onBack ? '‹' : '⌂'}
-            </Text>
-          </Pressable>
-        </View>
-      ) : null}
-      {menuOpen && onSignOut ? (
-        <Modal
-          transparent
-          visible
-          animationType="none"
-          statusBarTranslucent
-          onRequestClose={() => setMenuOpen(false)}>
-          <Pressable style={styles.backdrop} onPress={() => setMenuOpen(false)} />
-          <Animated.View
-            style={[
-              styles.menu,
-              {
-                left: menuAnchor.left,
-                top: menuAnchor.top,
-                opacity: menuAnimation,
-                transform: [
-                  {
-                    translateY: menuAnimation.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [-8, 0],
-                    }),
-                  },
-                  {
-                    scale: menuAnimation.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0.96, 1],
-                    }),
-                  },
-                ],
-              },
-            ]}>
-            {onBusinessTravel ? (
-              <Pressable
-                onPress={() => {
-                  setMenuOpen(false);
-                  onBusinessTravel();
-                }}
-                style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}>
-                <Text style={styles.menuText}>Business Travel</Text>
-              </Pressable>
-            ) : null}
-            {onTaxWork ? (
-              <Pressable
-                onPress={() => {
-                  setMenuOpen(false);
-                  onTaxWork();
-                }}
-                style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}>
-                <Text style={styles.menuText}>Tax / Work Receipts</Text>
-              </Pressable>
-            ) : null}
-            {onBusinessTravel || onTaxWork ? <View style={styles.menuDivider} /> : null}
+  const navControl =
+    onBack || onHome ? (
+      <View ref={homeButtonRef} collapsable={false}>
+        <Pressable
+          onPress={handleHomePress}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={
+            onBack ? 'Back to My Trips' : onSignOut ? 'Open account menu' : 'Go home'
+          }
+          style={({ pressed }) => [styles.navButton, pressed && styles.pressed]}>
+          <Text style={onBack ? styles.backLabel : styles.homeLabel}>
+            {onBack ? '‹' : '⌂'}
+          </Text>
+        </Pressable>
+      </View>
+    ) : null;
+
+  const accountMenu =
+    menuOpen && onSignOut ? (
+      <Modal
+        transparent
+        visible
+        animationType="none"
+        statusBarTranslucent
+        onRequestClose={() => setMenuOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setMenuOpen(false)} />
+        <Animated.View
+          style={[
+            styles.menu,
+            {
+              left: menuAnchor.left,
+              top: menuAnchor.top,
+              opacity: menuAnimation,
+              transform: [
+                {
+                  translateY: menuAnimation.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-8, 0],
+                  }),
+                },
+                {
+                  scale: menuAnimation.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.96, 1],
+                  }),
+                },
+              ],
+            },
+          ]}>
+          {onBusinessTravel ? (
             <Pressable
               onPress={() => {
                 setMenuOpen(false);
-                onSignOut();
+                onBusinessTravel();
               }}
               style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}>
-              <Text style={styles.signOutText}>Sign out</Text>
+              <Text style={styles.menuText}>Business Travel</Text>
             </Pressable>
-          </Animated.View>
-        </Modal>
-      ) : null}
-      <ArkLogo height={hasNavigation ? 28 : 40} onDark />
-      {onTitlePress ? (
-        <Pressable
-          onPress={onTitlePress}
-          accessibilityRole="button"
-          accessibilityLabel={`${title}. Select another year`}
-          style={({ pressed }) => [styles.titleButton, pressed && styles.pressed]}>
-          <Text style={styles.clickableTitle} numberOfLines={1}>
-            {title} ▾
-          </Text>
-        </Pressable>
-      ) : (
-        <Text style={styles.title} numberOfLines={1}>{title}</Text>
-      )}
-      {actionLabel && onAction ? (
-        <Pressable
-          onPress={onAction}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={actionLabel}
-          style={({ pressed }) => [styles.textAction, pressed && styles.pressed]}>
-          <Text style={styles.textActionLabel}>{actionLabel}</Text>
-        </Pressable>
-      ) : null}
-      {onAdd ? (
-        <Pressable
-          onPress={onAdd}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={addLabel ?? 'Create new trip'}
-          style={({ pressed }) => [styles.addAction, pressed && styles.pressed]}>
-          {addLabel ? <Text style={styles.addHint}>{addLabel} →</Text> : null}
-          <View style={styles.addButton}>
-            <Text style={styles.addLabel}>+</Text>
-          </View>
-        </Pressable>
-      ) : null}
+          ) : null}
+          {onTaxWork ? (
+            <Pressable
+              onPress={() => {
+                setMenuOpen(false);
+                onTaxWork();
+              }}
+              style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}>
+              <Text style={styles.menuText}>Tax / Work Receipts</Text>
+            </Pressable>
+          ) : null}
+          {onBusinessTravel || onTaxWork ? <View style={styles.menuDivider} /> : null}
+          <Pressable
+            onPress={() => {
+              setMenuOpen(false);
+              onSignOut();
+            }}
+            style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}>
+            <Text style={styles.signOutText}>Sign out</Text>
+          </Pressable>
+        </Animated.View>
+      </Modal>
+    ) : null;
+
+  const titleControl = onTitlePress ? (
+    <Pressable
+      onPress={onTitlePress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}. Select another year`}
+      style={({ pressed }) => [styles.titleButton, pressed && styles.pressed]}>
+      <Text style={styles.clickableTitle} numberOfLines={1}>
+        {title} ▾
+      </Text>
+    </Pressable>
+  ) : (
+    <Text style={styles.title} numberOfLines={1}>
+      {title}
+    </Text>
+  );
+
+  const textActionControl =
+    actionLabel && onAction ? (
+      <Pressable
+        onPress={onAction}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={actionLabel}
+        style={({ pressed }) => [styles.textAction, pressed && styles.pressed]}>
+        <Text style={styles.textActionLabel}>{actionLabel}</Text>
+      </Pressable>
+    ) : null;
+
+  const addControl = onAdd ? (
+    <Pressable
+      onPress={onAdd}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={addLabel ?? 'Create new trip'}
+      style={({ pressed }) => [
+        stackAddOnSecondRow ? styles.addActionStacked : styles.addAction,
+        pressed && styles.pressed,
+      ]}>
+      {addLabel ? <Text style={styles.addHint}>{addLabel} →</Text> : null}
+      <View style={styles.addButton}>
+        <Text style={styles.addLabel}>+</Text>
+      </View>
+    </Pressable>
+  ) : null;
+
+  return (
+    <View style={[styles.strip, stackAddOnSecondRow && styles.stripStacked, style]}>
+      {accountMenu}
+      <View style={styles.primaryRow}>
+        {navControl}
+        <ArkLogo height={hasNavigation ? 28 : 40} onDark />
+        {titleControl}
+        {textActionControl}
+        {stackAddOnSecondRow ? null : addControl}
+      </View>
+      {stackAddOnSecondRow ? <View style={styles.addRow}>{addControl}</View> : null}
     </View>
   );
 }
@@ -206,14 +228,23 @@ export function BrandStrip({
 const styles = StyleSheet.create({
   strip: {
     position: 'relative',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
     borderRadius: 14,
     paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.three,
     marginBottom: Spacing.three,
     backgroundColor: '#000000',
+  },
+  stripStacked: {
+    gap: Spacing.two,
+  },
+  primaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  addRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
   },
   title: {
     fontSize: 16,
@@ -260,6 +291,11 @@ const styles = StyleSheet.create({
   },
   addAction: {
     marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  addActionStacked: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,

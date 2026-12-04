@@ -147,7 +147,7 @@ export default function MyTripsScreen() {
             </Text>
             <Link href="/create-trip" asChild>
               <Pressable style={styles.emptyCta}>
-                <Text style={styles.emptyCtaText}>Create Trip</Text>
+                <Text style={styles.emptyCtaText}>Create New Trip</Text>
               </Pressable>
             </Link>
           </View>

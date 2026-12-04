@@ -29,7 +29,7 @@ export default function RootLayout() {
               contentStyle: { backgroundColor: colors.background },
             }}>
             <Stack.Screen name="index" options={{ title: 'My Trips' }} />
-            <Stack.Screen name="create-trip" options={{ title: 'Create Trip', presentation: 'modal' }} />
+            <Stack.Screen name="create-trip" options={{ title: 'Create New Trip', presentation: 'modal' }} />
             <Stack.Screen name="trip/[id]/index" options={{ title: 'Trip' }} />
             <Stack.Screen name="trip/[id]/add" options={{ title: 'Add Expense' }} />
             <Stack.Screen name="trip/[id]/receipt" options={{ title: 'Receipt captured' }} />

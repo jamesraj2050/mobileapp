@@ -195,7 +195,7 @@ export default function CreateTripScreen() {
         keyboardShouldPersistTaps="handled">
         <View style={[styles.column, { width: columnWidth }]}>
           <BrandStrip
-            title="Create Trip"
+            title="Create New Trip"
             onHome={() => router.navigate('/')}
           />
 
@@ -318,7 +318,7 @@ export default function CreateTripScreen() {
 
             <View style={styles.spacer} />
             <PrimaryButton
-              label={saving ? 'CREATING…' : 'CREATE TRIP'}
+              label={saving ? 'CREATING…' : 'CREATE NEW TRIP'}
               onPress={() => void onCreate()}
               disabled={saving}
             />
