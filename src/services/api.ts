@@ -563,25 +563,17 @@ export async function extractReceiptFields(input: {
   if (!fileResponse.ok) {
     throw new Error('Could not read the local receipt file');
   }
-  const buffer = await fileResponse.arrayBuffer();
-  if (buffer.byteLength === 0) {
+  // Same body path as uploadReceiptAuthenticated. Do NOT rebuild via
+  // `new Blob([Uint8Array])` — React Native throws / corrupts that, so mobile
+  // AI extract failed while web still worked. Worker sniffs PDF/JPEG/PNG magic.
+  const body = await fileResponse.blob();
+  if (body.size === 0) {
     throw new Error('Receipt file is empty');
   }
-
-  // Prefer magic-byte detection — some PDFs arrive as octet-stream and were misfired as JPEG.
-  const bytes = new Uint8Array(buffer);
-  let mimeType = normalizeReceiptMime(input.mimeType, input.localUri);
-  if (
-    bytes.length >= 4 &&
-    bytes[0] === 0x25 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x44 &&
-    bytes[3] === 0x46
-  ) {
-    mimeType = 'application/pdf';
-  }
-
-  const body = new Blob([bytes], { type: mimeType });
+  const mimeType = normalizeReceiptMime(
+    input.mimeType || body.type,
+    input.localUri
+  );
 
   let response: Response;
   try {

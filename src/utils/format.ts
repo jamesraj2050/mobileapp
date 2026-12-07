@@ -107,6 +107,8 @@ export function formatPlaceName(raw: string): string {
     .split(' ')
     .map((word) => {
       if (!word) return word;
+      // Keep IATA airport codes (BLR, DEL) uppercase for flight tickets.
+      if (/^[A-Za-z]{3}$/.test(word)) return word.toUpperCase();
       return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
     })
     .join(' ');

@@ -29,12 +29,11 @@ const DEFAULT_MODEL = 'gemini-2.5-flash';
 /** Try these if the preferred model is retired / unavailable. */
 const FALLBACK_MODELS = [
   'gemini-2.5-flash',
-  'gemini-3.1-flash-lite',
-  'gemini-3.5-flash',
+  'gemini-2.0-flash',
   'gemini-flash-latest',
 ];
 
-const EXTRACT_PROMPT = `Extract expense fields from this receipt, ticket, boarding pass, invoice, bus/train ticket, taxi receipt, or hotel folio.
+const EXTRACT_PROMPT = `Extract expense fields from this receipt, ticket, boarding pass, e-ticket, invoice, bus/train ticket, taxi receipt, or hotel folio.
 
 Return ONLY valid JSON:
 {
@@ -47,9 +46,11 @@ Return ONLY valid JSON:
 }
 
 Priority: always try to fill type, date, and amount.
-For travel (flight/car/taxi/bus/train): also fill from and to (city or airport names).
+For travel (flight/car/taxi/bus/train): also fill from and to (city or airport names or IATA codes like BLR, DEL).
+For airline boarding passes / e-tickets: type=flight; date=departure/travel date; amount=total fare/paid if shown (else null); from=origin city or airport; to=destination city or airport; merchant=airline name.
 For meal/accommodation/parking: leave from and to as null.
 Map rideshare/auto-rickshaw to taxi. Map coach/bus tickets to bus. Map airline tickets to flight.
+date MUST be ISO YYYY-MM-DD (convert formats like 07 Dec 2026 or 07-DEC-2026).
 Use null when truly unknown — do not invent values.`;
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -107,17 +108,57 @@ export function sniffReceiptMime(bytes: ArrayBuffer, declared?: string): string 
   return 'image/jpeg';
 }
 
+const MONTHS: Record<string, string> = {
+  jan: '01',
+  january: '01',
+  feb: '02',
+  february: '02',
+  mar: '03',
+  march: '03',
+  apr: '04',
+  april: '04',
+  may: '05',
+  jun: '06',
+  june: '06',
+  jul: '07',
+  july: '07',
+  aug: '08',
+  august: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  oct: '10',
+  october: '10',
+  nov: '11',
+  november: '11',
+  dec: '12',
+  december: '12',
+};
+
 function normalizeDate(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
-  if (iso) return trimmed;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/.exec(trimmed);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
   const slash = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/.exec(trimmed);
   if (slash) {
     const d = slash[1]!.padStart(2, '0');
     const m = slash[2]!.padStart(2, '0');
     const y = slash[3]!;
     return `${y}-${m}-${d}`;
+  }
+  // Flight tickets: "07 Dec 2026", "07-Dec-2026", "Dec 07, 2026"
+  const dmyMon =
+    /^(\d{1,2})[\s\-/.]+([A-Za-z]{3,9})[\s\-/.]+(\d{4})$/.exec(trimmed);
+  if (dmyMon) {
+    const month = MONTHS[dmyMon[2]!.toLowerCase()];
+    if (month) return `${dmyMon[3]}-${month}-${dmyMon[1]!.padStart(2, '0')}`;
+  }
+  const monDmy =
+    /^([A-Za-z]{3,9})[\s\-/.]+(\d{1,2}),?[\s\-/.]+(\d{4})$/.exec(trimmed);
+  if (monDmy) {
+    const month = MONTHS[monDmy[1]!.toLowerCase()];
+    if (month) return `${monDmy[3]}-${month}-${monDmy[2]!.padStart(2, '0')}`;
   }
   return null;
 }
@@ -137,9 +178,15 @@ function normalizePlace(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim().replace(/\s+/g, ' ');
   if (!trimmed) return null;
+  // Keep IATA airport codes (BLR, DEL) uppercase.
+  if (/^[A-Za-z]{3}$/.test(trimmed)) return trimmed.toUpperCase();
   return trimmed
     .split(' ')
-    .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w))
+    .map((w) => {
+      if (!w) return w;
+      if (/^[A-Za-z]{3}$/.test(w)) return w.toUpperCase();
+      return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+    })
     .join(' ');
 }
 
