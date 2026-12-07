@@ -1,4 +1,3 @@
-import * as Application from 'expo-application';
 import { Link, Stack, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
@@ -36,10 +35,6 @@ export default function MyTripsScreen() {
   const colors = useTheme();
   const { width } = useWindowDimensions();
   const columnWidth = Math.min(TRIPS_COLUMN, width - Spacing.four * 2);
-  const releaseLabel =
-    Application.nativeApplicationVersion && Application.nativeBuildVersion
-      ? ` (Version ${Application.nativeApplicationVersion} (${Application.nativeBuildVersion}))`
-      : '';
   const handleSignOut = async () => {
     await signOut();
     router.replace('/');
@@ -87,7 +82,7 @@ export default function MyTripsScreen() {
   if (!session) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Travel Expenses', headerShown: false }} />
+        <Stack.Screen options={{ title: 'Travel & Tax Receipts', headerShown: false }} />
         <ScrollView
           contentContainerStyle={styles.welcome}
           keyboardShouldPersistTaps="handled">
@@ -95,12 +90,10 @@ export default function MyTripsScreen() {
             <ArkLogo hero />
           </View>
           <View style={styles.welcomeBody}>
-            <Text style={[styles.brand, { color: colors.text }]}>
-              Travel Expenses{releaseLabel}
-            </Text>
+            <Text style={[styles.brand, { color: colors.text }]}>Travel & Tax Receipts</Text>
             <Text style={[styles.tagline, { color: colors.textSecondary }]}>
-              Capture a receipt in about 15 seconds — even offline. Cloud sync happens in the
-              background.
+              Capture and Store a receipt in about 15 seconds — even offline. Cloud sync happens
+              in the background.
             </Text>
             {authError ? (
               <Text style={[styles.emptyBody, { color: '#B00020' }]}>{authError}</Text>

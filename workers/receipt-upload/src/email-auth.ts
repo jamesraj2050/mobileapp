@@ -52,11 +52,8 @@ function validateEmail(value: string): string {
 }
 
 function validatePassword(password: string): void {
-  if (password.length < 8) {
-    throw new AuthError(400, 'Password must be at least 8 characters');
-  }
-  if (password.length > 128) {
-    throw new AuthError(400, 'Password must be 128 characters or fewer');
+  if (!password) {
+    throw new AuthError(400, 'Password is required');
   }
 }
 
@@ -488,7 +485,7 @@ export async function signInWithPassword(
     throw new AuthError(503, 'Email sign-in is not configured');
   }
   const email = validateEmail(input.email);
-  if (!input.password || input.password.length > 128) {
+  if (!input.password) {
     throw new AuthError(401, 'Incorrect email or password');
   }
   const emailHash = await hmac(env.OTP_SECRET, `email:${email}`);

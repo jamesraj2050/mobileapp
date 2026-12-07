@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 
 import { BrandStrip } from '@/components/brand-strip';
-import { PrimaryButton, Screen } from '@/components/ui-kit';
+import { PrimaryButton, Screen, SecondaryButton } from '@/components/ui-kit';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
@@ -26,18 +26,16 @@ import {
 } from '@/utils/expense-statement';
 import { formatDateRange, formatMoney } from '@/utils/format';
 
-function printReportOnWeb(html: string): void {
-  const reportWindow = globalThis.window?.open('', '_blank');
-  if (!reportWindow) {
-    throw new Error('Allow pop-ups to download the report');
-  }
-  reportWindow.document.open();
-  reportWindow.document.write(html);
-  reportWindow.document.close();
-  reportWindow.setTimeout(() => {
-    reportWindow.focus();
-    reportWindow.print();
-  }, 150);
+function downloadHtmlOnWeb(html: string, fileName: string): void {
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${fileName}.html`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 export default function ReviewTripScreen() {
@@ -81,50 +79,13 @@ export default function ReviewTripScreen() {
     return namedUri;
   };
 
-  const downloadStatement = async () => {
+  const generateReport = async () => {
     setStatementBusy(true);
     try {
       if (Platform.OS === 'web') {
-        printReportOnWeb(statementHtml());
+        downloadHtmlOnWeb(statementHtml(), expenseStatementFileName(trip));
         return;
       }
-      const uri = await ensureStatementPdf();
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
-          dialogTitle: 'Save trip report',
-          mimeType: 'application/pdf',
-          UTI: '.pdf',
-        });
-      }
-    } catch (error) {
-      Alert.alert(
-        'Could not create report',
-        error instanceof Error ? error.message : 'Please try again.'
-      );
-    } finally {
-      setStatementBusy(false);
-    }
-  };
-
-  const shareStatement = async () => {
-    setStatementBusy(true);
-    try {
-      if (Platform.OS === 'web') {
-        const file = new File([statementHtml()], `${expenseStatementFileName(trip)}.html`, {
-          type: 'text/html',
-        });
-        if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
-          await navigator.share({
-            title: expenseStatementFileName(trip),
-            text: `${trip.name || `${trip.from} to ${trip.to}`} · ${formatMoney(total)}`,
-            files: [file],
-          });
-        } else {
-          Alert.alert('Sharing unavailable', 'Use Download Report and save it as a PDF.');
-        }
-        return;
-      }
-
       const uri = await ensureStatementPdf();
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, {
@@ -135,7 +96,7 @@ export default function ReviewTripScreen() {
       }
     } catch (error) {
       Alert.alert(
-        'Could not share report',
+        'Could not generate report',
         error instanceof Error ? error.message : 'Please try again.'
       );
     } finally {
@@ -229,11 +190,18 @@ export default function ReviewTripScreen() {
 
           <View style={styles.actions}>
             {trip.status === 'active' ? (
-              <PrimaryButton
-                label={finishing ? 'FINISHING…' : 'FINISH TRIP'}
-                onPress={onFinish}
-                disabled={finishing}
-              />
+              <View style={styles.activeActions}>
+                <SecondaryButton
+                  label={statementBusy ? 'PREPARING…' : 'GENERATE REPORT'}
+                  onPress={() => void generateReport()}
+                  disabled={statementBusy || finishing}
+                />
+                <PrimaryButton
+                  label={finishing ? 'FINISHING…' : 'FINISH TRIP'}
+                  onPress={onFinish}
+                  disabled={finishing || statementBusy}
+                />
+              </View>
             ) : (
               <>
                 <Text style={[styles.finished, { color: '#1B8A4A' }]}>
@@ -251,7 +219,7 @@ export default function ReviewTripScreen() {
                     <Text style={styles.closeButtonText}>CLOSE TRIP</Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => void downloadStatement()}
+                    onPress={() => void generateReport()}
                     disabled={statementBusy}
                     accessibilityRole="button"
                     style={({ pressed }) => [
@@ -261,20 +229,8 @@ export default function ReviewTripScreen() {
                       statementBusy && styles.finalActionDisabled,
                     ]}>
                     <Text style={styles.downloadButtonText}>
-                      {statementBusy ? 'PREPARING…' : 'DOWNLOAD REPORT'}
+                      {statementBusy ? 'PREPARING…' : 'GENERATE REPORT'}
                     </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void shareStatement()}
-                    disabled={statementBusy}
-                    accessibilityRole="button"
-                    style={({ pressed }) => [
-                      styles.finalActionButton,
-                      styles.shareButton,
-                      pressed && styles.finalActionPressed,
-                      statementBusy && styles.finalActionDisabled,
-                    ]}>
-                    <Text style={styles.shareButtonText}>SHARE REPORT</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => void handleSignOut()}
@@ -366,6 +322,9 @@ const styles = StyleSheet.create({
     marginTop: 'auto',
     paddingBottom: Spacing.four,
   },
+  activeActions: {
+    gap: Spacing.two,
+  },
   finished: {
     textAlign: 'center',
     marginBottom: Spacing.three,
@@ -406,15 +365,6 @@ const styles = StyleSheet.create({
   },
   downloadButtonText: {
     color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  shareButton: {
-    borderColor: '#00234E',
-  },
-  shareButtonText: {
-    color: '#00234E',
     fontSize: 11,
     fontWeight: '700',
     textAlign: 'center',

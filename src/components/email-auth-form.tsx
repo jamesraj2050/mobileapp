@@ -38,6 +38,8 @@ export function EmailAuthForm({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [otp, setOtp] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -172,12 +174,12 @@ export function EmailAuthForm({
             editable={!signingIn}
           />
           <FieldLabel>Password</FieldLabel>
-          <FieldInput
+          <PasswordField
             value={password}
             onChangeText={setPassword}
-            placeholder={mode === 'register' ? 'At least 8 characters' : 'Password'}
-            secureTextEntry
-            autoCapitalize="none"
+            placeholder="Password"
+            visible={showPassword}
+            onToggleVisible={() => setShowPassword((value) => !value)}
             autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
             textContentType={mode === 'register' ? 'newPassword' : 'password'}
             editable={!signingIn}
@@ -185,12 +187,12 @@ export function EmailAuthForm({
           {mode === 'register' ? (
             <>
               <FieldLabel>Confirm password</FieldLabel>
-              <FieldInput
+              <PasswordField
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
                 placeholder="Enter password again"
-                secureTextEntry
-                autoCapitalize="none"
+                visible={showConfirmPassword}
+                onToggleVisible={() => setShowConfirmPassword((value) => !value)}
                 autoComplete="new-password"
                 textContentType="newPassword"
                 editable={!signingIn}
@@ -203,11 +205,7 @@ export function EmailAuthForm({
               label={signingIn ? 'SENDING CODE…' : 'Register and Verify Email'}
               onPress={() => void requestRegistrationCode()}
               disabled={
-                signingIn ||
-                name.trim().length < 2 ||
-                !email.trim() ||
-                password.length < 8 ||
-                !confirmPassword
+                signingIn || name.trim().length < 2 || !email.trim() || !password || !confirmPassword
               }
             />
           ) : (
@@ -232,6 +230,53 @@ export function EmailAuthForm({
           <Text style={[styles.close, { color: colors.textSecondary }]}>Close email options</Text>
         </Pressable>
       ) : null}
+    </View>
+  );
+}
+
+function PasswordField({
+  value,
+  onChangeText,
+  placeholder,
+  visible,
+  onToggleVisible,
+  autoComplete,
+  textContentType,
+  editable,
+}: {
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder: string;
+  visible: boolean;
+  onToggleVisible: () => void;
+  autoComplete: 'new-password' | 'current-password';
+  textContentType: 'newPassword' | 'password';
+  editable: boolean;
+}) {
+  const colors = useTheme();
+  return (
+    <View style={styles.passwordWrap}>
+      <FieldInput
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        secureTextEntry={!visible}
+        autoCapitalize="none"
+        autoComplete={autoComplete}
+        textContentType={textContentType}
+        editable={editable}
+        style={styles.passwordInput}
+      />
+      <Pressable
+        onPress={onToggleVisible}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={visible ? 'Hide password' : 'Show password'}
+        style={styles.passwordToggle}>
+        <Text style={[styles.passwordToggleText, { color: colors.text }]}>
+          {visible ? 'Hide' : 'Show'}
+        </Text>
+      </Pressable>
     </View>
   );
 }
@@ -297,6 +342,24 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     marginBottom: Spacing.two,
+  },
+  passwordWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  passwordInput: {
+    paddingRight: 64,
+  },
+  passwordToggle: {
+    position: 'absolute',
+    right: 12,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+  },
+  passwordToggleText: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   error: {
     color: '#B00020',
