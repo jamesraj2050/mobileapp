@@ -22,6 +22,8 @@ export type ReceiptExtraction = {
   from: string | null;
   to: string | null;
   merchant: string | null;
+  /** True when multi-leg itinerary was collapsed to first origin → final destination. */
+  combinedRoute?: boolean;
 };
 
 const DEFAULT_MODEL = 'gemini-2.5-flash';
@@ -35,20 +37,28 @@ const FALLBACK_MODELS = [
 
 const EXTRACT_PROMPT = `Extract expense fields from this receipt, ticket, boarding pass, e-ticket, invoice, bus/train ticket, taxi receipt, or hotel folio.
 
-Return ONLY valid JSON:
+Return ONLY valid JSON (one object — never an array of expenses):
 {
   "type": "flight"|"car"|"taxi"|"bus"|"train"|"meal"|"accommodation"|"parking"|"other"|null,
   "amount": number or null,
   "date": "YYYY-MM-DD" or null,
   "from": string or null,
   "to": string or null,
-  "merchant": string or null
+  "merchant": string or null,
+  "legs": [{"from": string, "to": string, "amount": number or null}] or omit
 }
 
 Priority: always try to fill type, date, and amount.
 For travel (flight/car/taxi/bus/train): also fill from and to (city or airport names or IATA codes like BLR, DEL).
-For airline boarding passes / e-tickets: type=flight; date=departure/travel date; amount=total fare/paid if shown (else null); from=origin city or airport; to=destination city or airport; merchant=airline name.
-For meal/accommodation/parking: leave from and to as null.
+For airline boarding passes / e-tickets: type=flight; date=first departure/travel date; merchant=airline name.
+
+Multi-leg itineraries (connecting flights/trains/buses), critical:
+- If there is ONE total fare / amount paid for the whole journey (common on e-tickets), set from=FIRST origin, to=FINAL destination, amount=that total. Example: BLR→SIN→PER with one total → from="BLR", to="PER", amount=total. Do NOT invent separate expenses per leg.
+- Optionally include "legs" listing each segment for reference; still set top-level from/to/amount as the collapsed journey above.
+- If EACH leg clearly shows its OWN separate fare (and there is no single grand total), leave top-level from/to/amount as the primary/first paid segment only (do not sum legs, do not force first→final).
+- Single-leg tickets: from and to are that one segment as usual.
+
+For meal/accommodation/parking: leave from and to as null; omit legs.
 Map rideshare/auto-rickshaw to taxi. Map coach/bus tickets to bus. Map airline tickets to flight.
 date MUST be ISO YYYY-MM-DD (convert formats like 07 Dec 2026 or 07-DEC-2026).
 Use null when truly unknown — do not invent values.`;
@@ -230,6 +240,74 @@ function normalizeType(raw: unknown): ReceiptExpenseType | null {
   return aliases[key] ?? null;
 }
 
+type ParsedLeg = {
+  from: string | null;
+  to: string | null;
+  amount: number | null;
+};
+
+function parseLegs(raw: unknown): ParsedLeg[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((leg) => {
+      if (!leg || typeof leg !== 'object') return null;
+      const row = leg as Record<string, unknown>;
+      const from = normalizePlace(row.from);
+      const to = normalizePlace(row.to);
+      if (!from && !to) return null;
+      return { from, to, amount: normalizeAmount(row.amount) };
+    })
+    .filter((leg): leg is ParsedLeg => leg != null);
+}
+
+/**
+ * Multi-leg + one total fare → first origin to final destination with that total.
+ * Per-leg fares or single-leg → keep top-level / first segment behavior.
+ */
+function resolveRoute(parsed: Record<string, unknown>): {
+  from: string | null;
+  to: string | null;
+  amount: number | null;
+  combinedRoute: boolean;
+} {
+  const topFrom = normalizePlace(parsed.from);
+  const topTo = normalizePlace(parsed.to);
+  const topAmount = normalizeAmount(parsed.amount);
+  const legs = parseLegs(parsed.legs);
+
+  if (legs.length >= 2) {
+    const firstFrom = legs[0]!.from;
+    const finalTo = legs[legs.length - 1]!.to;
+    const pricedLegs = legs.filter((leg) => leg.amount != null);
+    const separateFarePerLeg = pricedLegs.length === legs.length;
+
+    if (!separateFarePerLeg) {
+      // One journey total (or amount only on top-level / a single leg).
+      return {
+        from: firstFrom ?? topFrom,
+        to: finalTo ?? topTo,
+        amount: topAmount ?? pricedLegs[0]?.amount ?? null,
+        combinedRoute: true,
+      };
+    }
+
+    // Each leg priced separately — do not force first→final or sum fares.
+    return {
+      from: topFrom ?? firstFrom,
+      to: topTo ?? legs[0]!.to,
+      amount: topAmount ?? legs[0]!.amount,
+      combinedRoute: false,
+    };
+  }
+
+  return {
+    from: topFrom,
+    to: topTo,
+    amount: topAmount,
+    combinedRoute: false,
+  };
+}
+
 function parseExtraction(text: string): ReceiptExtraction {
   const cleaned = text
     .replace(/^```json\s*/i, '')
@@ -238,20 +316,21 @@ function parseExtraction(text: string): ReceiptExtraction {
     .trim();
   const parsed = JSON.parse(cleaned) as Record<string, unknown>;
   let type = normalizeType(parsed.type);
-  const from = normalizePlace(parsed.from);
-  const to = normalizePlace(parsed.to);
+  const route = resolveRoute(parsed);
 
   // Infer transport type when route exists but type missing.
-  if (!type && from && to) type = 'flight';
+  if (!type && route.from && route.to) type = 'flight';
 
-  return {
+  const result: ReceiptExtraction = {
     type,
-    amount: normalizeAmount(parsed.amount),
+    amount: route.amount,
     date: normalizeDate(parsed.date),
-    from,
-    to,
+    from: route.from,
+    to: route.to,
     merchant: typeof parsed.merchant === 'string' ? parsed.merchant.trim() || null : null,
   };
+  if (route.combinedRoute) result.combinedRoute = true;
+  return result;
 }
 
 type GeminiPart =

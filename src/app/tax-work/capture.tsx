@@ -132,9 +132,12 @@ export default function CaptureTaxWorkReceiptScreen() {
         amount: extraction.amount ?? 0,
         receiptDetectedAmount: extraction.amount,
       });
+      const routeNote = extraction.combinedRoute
+        ? ' Connecting flights combined into one From → To with the total fare.'
+        : '';
       setExtractHint(
         filled.length
-          ? `Filled ${filled.join(' and ')} from the receipt. Check and edit if needed.`
+          ? `Filled ${filled.join(' and ')} from the receipt.${routeNote} Check and edit if needed.`
           : 'AI could not identify the receipt details. Enter them manually.'
       );
     } catch (cause) {

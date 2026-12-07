@@ -537,6 +537,8 @@ export type ReceiptExtraction = {
   from: string | null;
   to: string | null;
   merchant: string | null;
+  /** Multi-leg ticket collapsed to first origin → final destination. */
+  combinedRoute?: boolean;
 };
 
 export function normalizeReceiptMime(

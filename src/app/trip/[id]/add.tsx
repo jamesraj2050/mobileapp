@@ -183,9 +183,12 @@ export default function AddExpenseScreen() {
         filled.push('amount');
       }
 
+      const routeNote = extraction.combinedRoute
+        ? ' Connecting flights combined into one From → To with the total fare.'
+        : '';
       setExtractHint(
         filled.length > 0
-          ? `Filled from receipt: ${filled.join(', ')}. Edit if needed.`
+          ? `Filled from receipt: ${filled.join(', ')}.${routeNote} Edit if needed.`
           : 'Could not read details from this receipt — enter manually.'
       );
     } catch (e) {
