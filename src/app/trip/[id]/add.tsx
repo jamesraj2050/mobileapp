@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 
 import { BrandStrip } from '@/components/brand-strip';
+import { ExpenseTypePicker } from '@/components/expense-type-picker';
 import { ExtractionNotice } from '@/components/extraction-notice';
 import {
   FieldInput,
@@ -447,35 +448,13 @@ export default function AddExpenseScreen() {
           />
         ) : null}
 
-        <FieldLabel>SELECT TYPE</FieldLabel>
-        {extracting && !type ? (
-          <Text style={[styles.ocrHint, { color: colors.textSecondary }]}>
-            Detecting type…
-          </Text>
-        ) : null}
-        <View style={styles.typeGrid}>
-          {EXPENSE_TYPES.map((option) => {
-            const selected = option.value === type;
-            return (
-              <Pressable
-                key={option.value}
-                onPress={() => setType(option.value)}
-                style={[
-                  styles.typeChip,
-                  {
-                    backgroundColor: selected
-                      ? colors.backgroundSelected
-                      : colors.backgroundElement,
-                    borderColor: selected ? Brand.primary : colors.backgroundSelected,
-                    opacity: extracting && !selected ? 0.7 : 1,
-                  },
-                ]}>
-                <Text style={styles.typeIcon}>{option.icon}</Text>
-                <Text style={[styles.typeLabel, { color: colors.text }]}>{option.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <ExpenseTypePicker
+          options={EXPENSE_TYPES}
+          value={type}
+          onChange={setType}
+          dimUnselected={extracting}
+          statusHint={extracting && !type ? 'Detecting type…' : null}
+        />
 
         {type && isTransportType(type) ? (
           <View style={styles.detailBlock}>

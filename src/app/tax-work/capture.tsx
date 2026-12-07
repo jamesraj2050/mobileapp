@@ -19,6 +19,7 @@ import {
 
 import { BrandStrip } from '@/components/brand-strip';
 import { CurrencyPicker } from '@/components/currency-picker';
+import { ExpenseTypePicker } from '@/components/expense-type-picker';
 import { ExtractionNotice } from '@/components/extraction-notice';
 import { FieldInput, FieldLabel, PrimaryButton, Screen } from '@/components/ui-kit';
 import { isTransportType, TAX_WORK_EXPENSE_TYPES } from '@/constants/expense-types';
@@ -355,32 +356,13 @@ export default function CaptureTaxWorkReceiptScreen() {
             onTaxWork={() => router.replace('/tax-work')}
             onSignOut={() => void handleSignOut()}
           />
-          <FieldLabel>SELECT TYPE</FieldLabel>
-          {extracting && !type ? (
-            <Text style={[styles.hint, { color: colors.textSecondary }]}>Detecting type…</Text>
-          ) : null}
-          <View style={styles.typeGrid}>
-            {TAX_WORK_EXPENSE_TYPES.map((option) => {
-              const selected = type === option.value;
-              return (
-                <Pressable
-                  key={option.value}
-                  onPress={() => selectType(option.value)}
-                  style={[
-                    styles.typeChip,
-                    {
-                      borderColor: selected ? Brand.primary : colors.backgroundSelected,
-                      backgroundColor: selected ? Brand.primary : colors.backgroundElement,
-                      opacity: extracting && !selected ? 0.7 : 1,
-                    },
-                  ]}>
-                  <Text style={{ color: selected ? '#ffffff' : colors.text, fontWeight: '700' }}>
-                    {option.icon} {option.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <ExpenseTypePicker
+            options={TAX_WORK_EXPENSE_TYPES}
+            value={type}
+            onChange={selectType}
+            dimUnselected={extracting}
+            statusHint={extracting && !type ? 'Detecting type…' : null}
+          />
 
           {type === 'other' ? (
             <>
