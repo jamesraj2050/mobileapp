@@ -51,21 +51,28 @@ export const EXTRACTION_FAILED_HINT =
 
 /**
  * Never show raw native/JS errors (Blob, ArrayBuffer, stack fragments) in the form notice.
+ * Optionally append a short diagnostic code (e.g. AI_TIMEOUT) so the next test is actionable.
  */
 export function toFriendlyExtractHint(error: unknown): string {
+  const diag =
+    error && typeof error === 'object' && 'diag' in error
+      ? String((error as { diag?: string }).diag || '')
+      : '';
+  const withDiag = (message: string) => (diag ? `${message} (${diag})` : message);
+
   const raw = error instanceof Error ? error.message : String(error ?? '');
-  if (!raw) return EXTRACTION_FAILED_HINT;
+  if (!raw) return withDiag(EXTRACTION_FAILED_HINT);
   if (/blob|arraybuffer|arraybufferview|native module|exception|stack/i.test(raw)) {
-    return EXTRACTION_FAILED_HINT;
+    return withDiag(EXTRACTION_FAILED_HINT);
   }
   if (/timed out|timeout|aborted/i.test(raw)) {
-    return 'Receipt AI timed out. Check your connection and try again.';
+    return withDiag('Receipt AI timed out. Check your connection and try again.');
   }
   if (/failed to fetch|network request failed|cannot reach/i.test(raw)) {
-    return 'Cannot reach the receipt service. Check your connection and try again.';
+    return withDiag('Cannot reach the receipt service. Check your connection and try again.');
   }
-  if (raw.length < 140) return raw;
-  return EXTRACTION_FAILED_HINT;
+  if (raw.length < 140) return withDiag(raw);
+  return withDiag(EXTRACTION_FAILED_HINT);
 }
 
 /** True when the hint means the user still needs to complete or retry AI. */

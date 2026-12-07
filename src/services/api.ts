@@ -18,10 +18,13 @@ function apiBaseUrl(): string {
 
 export class ApiError extends Error {
   status: number;
+  /** Short machine code for extract failures (safe to show). */
+  diag?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, diag?: string) {
     super(message);
     this.status = status;
+    this.diag = diag;
   }
 }
 
@@ -605,7 +608,8 @@ export function normalizeReceiptMime(
   return 'image/jpeg';
 }
 
-const EXTRACT_TIMEOUT_MS = 90_000;
+/** Keep under worker attempt budget (10s × 2 models) plus upload overhead. */
+const EXTRACT_TIMEOUT_MS = 22_000;
 
 /** Ask Worker + Gemini to read type/from/to/date/amount from a local receipt. Never required to save. */
 export async function extractReceiptFields(input: {
@@ -623,15 +627,16 @@ export async function extractReceiptFields(input: {
   try {
     size = await localFileByteSize(prepared.uri);
   } catch (error) {
-    throw new ApiError(0, sanitizeExtractErrorMessage(error));
+    throw new ApiError(0, sanitizeExtractErrorMessage(error), 'AI_READ');
   }
   if (size === 0) {
-    throw new ApiError(0, 'Receipt file is empty');
+    throw new ApiError(0, 'Receipt file is empty', 'AI_EMPTY_FILE');
   }
   if (size > 12 * 1024 * 1024) {
     throw new ApiError(
       0,
-      'Receipt is too large (over 12MB). Try a clearer photo or a smaller PDF.'
+      'Receipt is too large (over 12MB). Try a clearer photo or a smaller PDF.',
+      'AI_TOO_LARGE'
     );
   }
   const mimeType = normalizeReceiptMime(prepared.mimeType, prepared.uri);
@@ -649,12 +654,19 @@ export async function extractReceiptFields(input: {
       }),
       new Promise<never>((_, reject) => {
         timeoutId = setTimeout(() => {
-          reject(new ApiError(0, 'Receipt AI timed out. Check your connection and try again.'));
+          reject(
+            new ApiError(
+              0,
+              'Receipt AI timed out. Check your connection and try again.',
+              'AI_TIMEOUT'
+            )
+          );
         }, EXTRACT_TIMEOUT_MS);
       }),
     ]);
   } catch (error) {
-    throw new ApiError(0, sanitizeExtractErrorMessage(error));
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(0, sanitizeExtractErrorMessage(error), 'AI_NETWORK');
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
   }
@@ -664,6 +676,7 @@ export async function extractReceiptFields(input: {
       return JSON.parse(result.bodyText) as {
         extraction?: ReceiptExtraction;
         error?: string;
+        diag?: string;
       };
     } catch {
       return null;
@@ -671,6 +684,15 @@ export async function extractReceiptFields(input: {
   })();
 
   if (result.status < 200 || result.status >= 300 || !payload?.extraction) {
+    const diag =
+      payload?.diag ||
+      (result.status === 401
+        ? 'AI_AUTH'
+        : result.status === 503
+          ? 'AI_CONFIG'
+          : result.status === 0
+            ? 'AI_NETWORK'
+            : 'AI_FAIL');
     throw new ApiError(
       result.status,
       sanitizeExtractErrorMessage(
@@ -682,7 +704,8 @@ export async function extractReceiptFields(input: {
                 ? 'Receipt AI is not configured on the server'
                 : `Receipt extraction failed (${result.status})`)
         )
-      )
+      ),
+      diag
     );
   }
 

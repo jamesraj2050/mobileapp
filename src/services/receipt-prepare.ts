@@ -6,8 +6,9 @@ import { localFileByteSize } from '@/services/receipt-body';
 /** Hard limit for every receipt object stored in R2 / cloud. */
 export const MAX_CLOUD_RECEIPT_BYTES = 100 * 1024;
 
-const MAX_EXTRACT_EDGE = 1600;
-const AI_JPEG_COMPRESS = 0.72;
+/** Keep extract images small so Gemini responds in a few seconds. */
+const MAX_EXTRACT_EDGE = 1280;
+const AI_JPEG_COMPRESS = 0.7;
 
 export class PdfNeedsImageError extends Error {
   constructor() {

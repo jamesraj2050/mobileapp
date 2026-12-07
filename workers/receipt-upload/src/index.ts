@@ -35,7 +35,11 @@ import {
   verifyLoginOtp,
   verifyRegistrationOtp,
 } from './email-auth';
-import { extractReceiptWithGemini, sniffReceiptMime } from './gemini';
+import {
+  ExtractError,
+  extractReceiptWithGemini,
+  sniffReceiptMime,
+} from './gemini';
 import { ensureSchema } from './schema';
 import { execute, type SqlValue } from './turso';
 
@@ -49,6 +53,8 @@ export interface Env {
   OTP_SECRET: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  /** Set only for local wrangler remote self-tests — never in production. */
+  ALLOW_DEBUG_EXTRACT?: string;
   /** Deprecated shared secret — ignored for authenticated routes. */
   UPLOAD_SECRET?: string;
 }
@@ -631,12 +637,100 @@ export default {
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     try {
+      if (request.method === 'GET' && path === '/health/gemini') {
+        if (!env.GEMINI_API_KEY) {
+          return errorResponse(503, 'GEMINI_API_KEY missing');
+        }
+        const model =
+          url.searchParams.get('model') || env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+        const started = Date.now();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12_000);
+        try {
+          const response = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: controller.signal,
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: 'Reply with JSON {"ok":true} only.' }] }],
+                generationConfig: {
+                  temperature: 0,
+                  maxOutputTokens: 32,
+                  responseMimeType: 'application/json',
+                },
+              }),
+            }
+          );
+          const payload = (await response.json().catch(() => null)) as {
+            error?: { message?: string };
+            candidates?: { content?: { parts?: { text?: string }[] } }[];
+          } | null;
+          return json({
+            ok: response.ok,
+            model,
+            ms: Date.now() - started,
+            status: response.status,
+            error: payload?.error?.message ?? null,
+            sample: payload?.candidates?.[0]?.content?.parts?.[0]?.text ?? null,
+          });
+        } catch (error) {
+          return json({
+            ok: false,
+            model,
+            ms: Date.now() - started,
+            status: 0,
+            error: error instanceof Error ? error.message : 'gemini ping failed',
+            sample: null,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      if (
+        request.method === 'POST' &&
+        path === '/debug/extract' &&
+        env.ALLOW_DEBUG_EXTRACT === 'true'
+      ) {
+        if (!env.GEMINI_API_KEY) return errorResponse(503, 'GEMINI_API_KEY missing');
+        const contentType = request.headers.get('Content-Type') || 'image/jpeg';
+        const bytes = await request.arrayBuffer();
+        const started = Date.now();
+        try {
+          const result = await extractReceiptWithGemini({
+            apiKey: env.GEMINI_API_KEY,
+            model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+            mimeType: contentType,
+            bytes,
+          });
+          return json({ ...result, wallMs: Date.now() - started });
+        } catch (error) {
+          if (error instanceof ExtractError) {
+            return json(
+              {
+                error: error.message,
+                diag: error.diag,
+                model: error.model,
+                ms: error.ms,
+                attempts: error.attempts,
+                wallMs: Date.now() - started,
+              },
+              502
+            );
+          }
+          return errorResponse(502, error instanceof Error ? error.message : 'extract failed');
+        }
+      }
+
       if (request.method === 'GET' && (path === '/' || path === '/health')) {
         return json({
           ok: true,
           service: 'travel-expenses-api',
           endpoints: [
             'GET /health',
+            'GET /health/gemini',
             'POST /auth/session',
             'POST /auth/register/request-otp',
             'POST /auth/register/verify',
@@ -1199,24 +1293,57 @@ export default {
         }
 
         const mimeType = sniffReceiptMime(bytes, normalized);
+        const extractStarted = Date.now();
 
         try {
-          const extraction = await extractReceiptWithGemini({
+          const result = await extractReceiptWithGemini({
             apiKey: env.GEMINI_API_KEY,
-            model: env.GEMINI_MODEL,
+            // Prefer flash-lite unless an explicit model secret/var overrides it.
+            model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
             mimeType,
             bytes,
           });
-          return json({ extraction });
+          console.log('extract_ok', {
+            ms: result.ms,
+            model: result.model,
+            attempts: result.attempts,
+            bytes: bytes.byteLength,
+            mimeType,
+            type: result.extraction.type,
+            hasAmount: result.extraction.amount != null,
+            hasRoute: Boolean(result.extraction.from || result.extraction.to),
+          });
+          return json({
+            extraction: result.extraction,
+            diag: result.diag,
+            ms: result.ms,
+            model: result.model,
+          });
         } catch (error) {
-          console.error(
-            'Gemini extract failed',
-            error instanceof Error ? error.message : 'unknown',
-            { bytes: bytes.byteLength, mimeType }
-          );
-          return errorResponse(
-            502,
-            error instanceof Error ? error.message : 'Receipt extraction failed'
+          const diag =
+            error instanceof ExtractError ? error.diag : 'AI_HTTP';
+          const ms =
+            error instanceof ExtractError ? error.ms : Date.now() - extractStarted;
+          const model = error instanceof ExtractError ? error.model : '';
+          const attempts = error instanceof ExtractError ? error.attempts : 0;
+          console.error('extract_fail', {
+            diag,
+            ms,
+            model,
+            attempts,
+            bytes: bytes.byteLength,
+            mimeType,
+            message: error instanceof Error ? error.message : 'unknown',
+          });
+          return json(
+            {
+              error: 'Receipt extraction failed',
+              diag,
+              ms,
+              model,
+              attempts,
+            },
+            502
           );
         }
       }

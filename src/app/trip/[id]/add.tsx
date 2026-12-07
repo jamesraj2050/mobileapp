@@ -60,7 +60,8 @@ export default function AddExpenseScreen() {
   const { width } = useWindowDimensions();
   const columnWidth = Math.min(Math.min(560, MaxContentWidth), width - Spacing.four * 2);
 
-  const [type, setType] = useState<ExpenseType>('meal');
+  /** null while AI is reading so Meal is never shown as a false default. */
+  const [type, setType] = useState<ExpenseType | null>(null);
   const [date, setDate] = useState(todayIso());
   const [amount, setAmount] = useState('');
   const [notes, setNotes] = useState('');
@@ -110,7 +111,8 @@ export default function AddExpenseScreen() {
     [fromLocation, toLocation, stayStartDate, stayEndDate, hotelName, mealPeriod]
   );
 
-  const summary = buildExpenseDescription(type, details, notes);
+  const activeType: ExpenseType = type ?? 'other';
+  const summary = buildExpenseDescription(activeType, details, notes);
 
   if (!trip) {
     return (
@@ -134,7 +136,9 @@ export default function AddExpenseScreen() {
 
   const applyExtraction = async (uri: string, mimeType: string) => {
     setExtracting(true);
-    setExtractHint(null);
+    setExtractHint('Reading receipt… this usually takes a few seconds.');
+    // Do not leave Meal selected while AI runs — clear until we know the type.
+    setType(null);
     try {
       const extraction = await extractReceiptFields({ localUri: uri, mimeType });
       const filled: string[] = [];
@@ -211,6 +215,9 @@ export default function AddExpenseScreen() {
     setReceiptMime(mime);
     setReceiptName(name);
     setDetectedAmount(null);
+    setType(null);
+    setExtractHint('Reading receipt… this usually takes a few seconds.');
+    // Kick off AI immediately after capture (compression for cloud sync happens later on upload).
     void applyExtraction(uri, mime);
   };
 
@@ -290,6 +297,10 @@ export default function AddExpenseScreen() {
   };
 
   const onSave = async () => {
+    if (!type) {
+      Alert.alert('Type required', 'Select the expense type (or wait for AI to finish).');
+      return;
+    }
     const parsed = Number(amount.replace(/[^0-9.]/g, ''));
     if (!Number.isFinite(parsed) || parsed <= 0) {
       Alert.alert('Amount required', 'Enter a valid amount greater than zero.');
@@ -351,6 +362,11 @@ export default function AddExpenseScreen() {
         ) : (
           <PrimaryButton label="📷 SCAN RECEIPT" onPress={() => void openCamera()} />
         )}
+        {extracting ? (
+          <Text style={[styles.ocrHint, { color: colors.textSecondary, marginTop: Spacing.two }]}>
+            Usually a few seconds — you can edit fields anytime.
+          </Text>
+        ) : null}
         <Text style={[styles.or, { color: colors.textSecondary }]}>OR</Text>
         <View style={styles.uploadRow}>
           <Pressable
@@ -432,6 +448,11 @@ export default function AddExpenseScreen() {
         ) : null}
 
         <FieldLabel>SELECT TYPE</FieldLabel>
+        {extracting && !type ? (
+          <Text style={[styles.ocrHint, { color: colors.textSecondary }]}>
+            Detecting type…
+          </Text>
+        ) : null}
         <View style={styles.typeGrid}>
           {EXPENSE_TYPES.map((option) => {
             const selected = option.value === type;
@@ -446,6 +467,7 @@ export default function AddExpenseScreen() {
                       ? colors.backgroundSelected
                       : colors.backgroundElement,
                     borderColor: selected ? Brand.primary : colors.backgroundSelected,
+                    opacity: extracting && !selected ? 0.7 : 1,
                   },
                 ]}>
                 <Text style={styles.typeIcon}>{option.icon}</Text>
@@ -455,7 +477,7 @@ export default function AddExpenseScreen() {
           })}
         </View>
 
-        {isTransportType(type) ? (
+        {type && isTransportType(type) ? (
           <View style={styles.detailBlock}>
             <Text style={[styles.detailHeading, { color: colors.text }]}>Travel details</Text>
             <FieldLabel>From</FieldLabel>

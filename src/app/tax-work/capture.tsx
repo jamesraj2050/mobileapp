@@ -87,7 +87,8 @@ export default function CaptureTaxWorkReceiptScreen() {
 
   const applyExtraction = async (uri: string, mimeType: string, expenseId: string) => {
     setExtracting(true);
-    setExtractHint(null);
+    setExtractHint('Reading receipt… this usually takes a few seconds.');
+    setType(null);
     try {
       const extraction = await extractReceiptFields({ localUri: uri, mimeType });
       const filled: string[] = [];
@@ -188,9 +189,11 @@ export default function CaptureTaxWorkReceiptScreen() {
     setReceiptMime(normalized);
     setReceiptName(name);
     setDetectedAmount(null);
+    setType(null);
+    setExtractHint('Reading receipt… this usually takes a few seconds.');
     setAutoSaving(true);
     try {
-      const draftType = type ?? 'other';
+      const draftType = 'other';
       const draft = await addExpense({
         type: draftType,
         description: description.trim(),
@@ -353,6 +356,9 @@ export default function CaptureTaxWorkReceiptScreen() {
             onSignOut={() => void handleSignOut()}
           />
           <FieldLabel>SELECT TYPE</FieldLabel>
+          {extracting && !type ? (
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>Detecting type…</Text>
+          ) : null}
           <View style={styles.typeGrid}>
             {TAX_WORK_EXPENSE_TYPES.map((option) => {
               const selected = type === option.value;
@@ -365,6 +371,7 @@ export default function CaptureTaxWorkReceiptScreen() {
                     {
                       borderColor: selected ? Brand.primary : colors.backgroundSelected,
                       backgroundColor: selected ? Brand.primary : colors.backgroundElement,
+                      opacity: extracting && !selected ? 0.7 : 1,
                     },
                   ]}>
                   <Text style={{ color: selected ? '#ffffff' : colors.text, fontWeight: '700' }}>
