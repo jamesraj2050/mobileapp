@@ -1,0 +1,47 @@
+import type { ReceiptExtraction } from '@/services/api';
+
+const FIELD_ORDER = ['type', 'from', 'to', 'date', 'amount'] as const;
+
+type FieldKey = (typeof FIELD_ORDER)[number];
+
+/** Build a clear success / partial / empty message after AI extract. */
+export function buildExtractionHint(
+  extraction: ReceiptExtraction,
+  filled: string[],
+  options?: { combinedRoute?: boolean; includeRouteFields?: boolean }
+): string {
+  const includeRoute = options?.includeRouteFields !== false;
+  const expected: FieldKey[] = includeRoute
+    ? [...FIELD_ORDER]
+    : ['type', 'date', 'amount'];
+
+  const present = new Set(
+    filled
+      .map((item) => item.toLowerCase())
+      .filter((item): item is FieldKey => (FIELD_ORDER as readonly string[]).includes(item))
+  );
+
+  // Also credit fields present on the extraction object even if caller naming differs.
+  if (extraction.type) present.add('type');
+  if (includeRoute && extraction.from) present.add('from');
+  if (includeRoute && extraction.to) present.add('to');
+  if (extraction.date) present.add('date');
+  if (extraction.amount != null) present.add('amount');
+
+  const filledLabels = expected.filter((key) => present.has(key));
+  const missingLabels = expected.filter((key) => !present.has(key));
+  const routeNote =
+    options?.combinedRoute || extraction.combinedRoute
+      ? ' Connecting legs combined into one From → To with the total fare.'
+      : '';
+
+  if (filledLabels.length === 0) {
+    return `Could not read ${expected.join(', ')} from this receipt — enter them manually.`;
+  }
+
+  if (missingLabels.length === 0) {
+    return `Filled ${filledLabels.join(', ')} from the receipt.${routeNote} Edit if needed.`;
+  }
+
+  return `Filled ${filledLabels.join(', ')}. Still need ${missingLabels.join(', ')} — enter those manually.${routeNote}`;
+}

@@ -35,6 +35,7 @@ import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { extractReceiptFields, isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
 import type { ExpenseDetails, ExpenseType, MealPeriod } from '@/types/expense';
+import { buildExtractionHint } from '@/utils/extraction-hint';
 import { formatPlaceName, todayIso } from '@/utils/format';
 
 function paramString(value: string | string[] | undefined): string {
@@ -183,21 +184,21 @@ export default function AddExpenseScreen() {
         filled.push('amount');
       }
 
-      const routeNote = extraction.combinedRoute
-        ? ' Connecting flights combined into one From → To with the total fare.'
-        : '';
       setExtractHint(
-        filled.length > 0
-          ? `Filled from receipt: ${filled.join(', ')}.${routeNote} Edit if needed.`
-          : 'Could not read details from this receipt — enter manually.'
+        buildExtractionHint(extraction, filled, {
+          combinedRoute: extraction.combinedRoute,
+          includeRouteFields: true,
+        })
       );
     } catch (e) {
       const detail = e instanceof Error ? e.message : '';
       const short =
-        detail && detail.length < 120
+        detail && detail.length < 140
           ? detail
           : 'Could not read this receipt automatically';
-      setExtractHint(`${short} — enter Type, Date and Amount manually.`);
+      setExtractHint(
+        `${short} — enter Type, From, To, Date and Amount manually so you can still save.`
+      );
     } finally {
       setExtracting(false);
     }

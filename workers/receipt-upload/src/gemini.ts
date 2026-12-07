@@ -48,20 +48,32 @@ Return ONLY valid JSON (one object — never an array of expenses):
   "legs": [{"from": string, "to": string, "amount": number or null}] or omit
 }
 
-Priority: always try to fill type, date, and amount.
-For travel (flight/car/taxi/bus/train): also fill from and to (city or airport names or IATA codes like BLR, DEL).
-For airline boarding passes / e-tickets: type=flight; date=first departure/travel date; merchant=airline name.
+Always try to fill type, date, and amount. Prefer a best-guess type over null when clues exist.
 
-Multi-leg itineraries (connecting flights/trains/buses), critical:
-- If there is ONE total fare / amount paid for the whole journey (common on e-tickets), set from=FIRST origin, to=FINAL destination, amount=that total. Example: BLR→SIN→PER with one total → from="BLR", to="PER", amount=total. Do NOT invent separate expenses per leg.
-- Optionally include "legs" listing each segment for reference; still set top-level from/to/amount as the collapsed journey above.
-- If EACH leg clearly shows its OWN separate fare (and there is no single grand total), leave top-level from/to/amount as the primary/first paid segment only (do not sum legs, do not force first→final).
-- Single-leg tickets: from and to are that one segment as usual.
+Type classification (pick exactly one):
+- flight: airline e-ticket, boarding pass, PNR, flight number (AI/6E/UA/etc.), airport codes, gate/seat, baggage
+- train: railway ticket, IRCTC, seat/coach, train name/number
+- bus: coach/bus ticket, boarding point, operator like RedBus
+- taxi: taxi, cab, Uber, Ola, Lyft, auto-rickshaw, rideshare trip receipt
+- car: car rental / hire agreement (Hertz, Avis, Zoomcar), not a taxi trip
+- meal: restaurant, cafe, food court, coffee, bar food bill
+- accommodation: hotel folio, lodging, Airbnb, check-in/out nights
+- parking: parking ticket / garage fee
+- other: only when none of the above fit
 
-For meal/accommodation/parking: leave from and to as null; omit legs.
-Map rideshare/auto-rickshaw to taxi. Map coach/bus tickets to bus. Map airline tickets to flight.
-date MUST be ISO YYYY-MM-DD (convert formats like 07 Dec 2026 or 07-DEC-2026).
-Use null when truly unknown — do not invent values.`;
+Travel route fields:
+- For flight/car/taxi/bus/train: fill from and to (city, station, or IATA like BLR, DEL).
+- For meal/accommodation/parking: from and to must be null; omit legs.
+- Airline tickets: date=first departure date; merchant=airline; amount=total paid/fare if shown.
+
+Multi-leg itineraries (connecting flights/trains/buses):
+- ONE total fare for the journey → from=FIRST origin, to=FINAL destination, amount=that total. Example BLR→SIN→PER with one total → from="BLR", to="PER". Do NOT create separate expenses per leg.
+- Optionally include "legs"; still set collapsed top-level from/to/amount.
+- EACH leg has its OWN fare and no grand total → use primary/first paid segment only (do not sum, do not force first→final).
+- Single-leg: from/to are that segment.
+
+date MUST be ISO YYYY-MM-DD (convert 07 Dec 2026, 07-DEC-2026, etc.).
+amount is a number only (no currency symbols). Use null when truly unknown — do not invent values.`;
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -111,7 +123,16 @@ export function sniffReceiptMime(bytes: ArrayBuffer, declared?: string): string 
     return 'image/webp';
   }
 
+  // HEIC/HEIF (common iOS gallery) — ftyp....heic/heif/mif1
+  if (u8.length >= 12 && u8[4] === 0x66 && u8[5] === 0x74 && u8[6] === 0x79 && u8[7] === 0x70) {
+    const brand = String.fromCharCode(u8[8]!, u8[9]!, u8[10]!, u8[11]!).toLowerCase();
+    if (brand.includes('heic') || brand.includes('heif') || brand === 'mif1' || brand === 'msf1') {
+      return 'image/heic';
+    }
+  }
+
   if (declaredMime === 'image/jpg') return 'image/jpeg';
+  if (declaredMime === 'image/heif') return 'image/heic';
   if (declaredMime.startsWith('image/') || declaredMime === 'application/pdf') {
     return declaredMime;
   }
@@ -207,21 +228,30 @@ function normalizeType(raw: unknown): ReceiptExpenseType | null {
     flight: 'flight',
     airline: 'flight',
     airfare: 'flight',
+    airtravel: 'flight',
     plane: 'flight',
+    boardingpass: 'flight',
+    eticket: 'flight',
     car: 'car',
     rentalcar: 'car',
     hirecar: 'car',
+    carrental: 'car',
     taxi: 'taxi',
+    cab: 'taxi',
     uber: 'taxi',
     ola: 'taxi',
+    lyft: 'taxi',
     didi: 'taxi',
     rideshare: 'taxi',
     auto: 'taxi',
     autorickshaw: 'taxi',
     bus: 'bus',
     coach: 'bus',
+    redbus: 'bus',
     train: 'train',
     rail: 'train',
+    railway: 'train',
+    irctc: 'train',
     meal: 'meal',
     food: 'meal',
     restaurant: 'meal',
@@ -229,15 +259,42 @@ function normalizeType(raw: unknown): ReceiptExpenseType | null {
     dinner: 'meal',
     breakfast: 'meal',
     cafe: 'meal',
+    coffee: 'meal',
     accommodation: 'accommodation',
     hotel: 'accommodation',
     lodging: 'accommodation',
     motel: 'accommodation',
     airbnb: 'accommodation',
+    stay: 'accommodation',
     parking: 'parking',
+    garage: 'parking',
     other: 'other',
   };
   return aliases[key] ?? null;
+}
+
+/** Infer type from merchant / route text when model omitted type. */
+function inferTypeFromClues(input: {
+  type: ReceiptExpenseType | null;
+  from: string | null;
+  to: string | null;
+  merchant: string | null;
+}): ReceiptExpenseType | null {
+  if (input.type) return input.type;
+  const hay = `${input.merchant ?? ''} ${input.from ?? ''} ${input.to ?? ''}`.toLowerCase();
+  if (/uber|ola|lyft|taxi|cab|auto[\s-]?rickshaw|rapido/.test(hay)) return 'taxi';
+  if (/irctc|railway|rail\b|train/.test(hay)) return 'train';
+  if (/redbus|bus\b|coach/.test(hay)) return 'bus';
+  if (/hotel|marriott|hilton|hyatt|airbnb|resort|inn\b/.test(hay)) return 'accommodation';
+  if (/parking|garage/.test(hay)) return 'parking';
+  if (/restaurant|cafe|coffee|starbucks|mcdonald|pizza|dining|meal/.test(hay)) return 'meal';
+  if (/hertz|avis|enterprise|zoomcar|rental/.test(hay)) return 'car';
+  if (/airline|airways|boarding|flight|\b[a-z]{3}\b.*\b[a-z]{3}\b/.test(hay)) {
+    // Two IATA-like tokens with merchant/route often means flight.
+    if (input.from && input.to) return 'flight';
+  }
+  if (input.from && input.to) return 'flight';
+  return null;
 }
 
 type ParsedLeg = {
@@ -317,9 +374,14 @@ function parseExtraction(text: string): ReceiptExtraction {
   const parsed = JSON.parse(cleaned) as Record<string, unknown>;
   let type = normalizeType(parsed.type);
   const route = resolveRoute(parsed);
-
-  // Infer transport type when route exists but type missing.
-  if (!type && route.from && route.to) type = 'flight';
+  const merchant =
+    typeof parsed.merchant === 'string' ? parsed.merchant.trim() || null : null;
+  type = inferTypeFromClues({
+    type,
+    from: route.from,
+    to: route.to,
+    merchant,
+  });
 
   const result: ReceiptExtraction = {
     type,
@@ -327,10 +389,15 @@ function parseExtraction(text: string): ReceiptExtraction {
     date: normalizeDate(parsed.date),
     from: route.from,
     to: route.to,
-    merchant: typeof parsed.merchant === 'string' ? parsed.merchant.trim() || null : null,
+    merchant,
   };
   if (route.combinedRoute) result.combinedRoute = true;
   return result;
+}
+
+/** Test helper — parse model JSON the same way production does. */
+export function parseExtractionForTests(text: string): ReceiptExtraction {
+  return parseExtraction(text);
 }
 
 type GeminiPart =

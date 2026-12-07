@@ -30,6 +30,7 @@ import {
   isPdfMimeOrUri,
   normalizeReceiptMime,
 } from '@/services/api';
+import { buildExtractionHint } from '@/utils/extraction-hint';
 import type { ExpenseType, TaxWorkOtherType } from '@/types/expense';
 import { deviceCurrency } from '@/utils/currency';
 import { formatPlaceName, parseDateInput, todayIso } from '@/utils/format';
@@ -132,17 +133,22 @@ export default function CaptureTaxWorkReceiptScreen() {
         amount: extraction.amount ?? 0,
         receiptDetectedAmount: extraction.amount,
       });
-      const routeNote = extraction.combinedRoute
-        ? ' Connecting flights combined into one From → To with the total fare.'
-        : '';
+      const filledFields = [
+        ...filled.filter((item) => item === 'type' || item === 'date' || item === 'amount'),
+        ...(detectedFrom ? ['from'] : []),
+        ...(detectedTo ? ['to'] : []),
+      ];
       setExtractHint(
-        filled.length
-          ? `Filled ${filled.join(' and ')} from the receipt.${routeNote} Check and edit if needed.`
-          : 'AI could not identify the receipt details. Enter them manually.'
+        buildExtractionHint(extraction, filledFields, {
+          combinedRoute: extraction.combinedRoute,
+          includeRouteFields: isTransportType(detectedType),
+        })
       );
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Could not read receipt';
-      setExtractHint(`${message} — enter the date and amount manually.`);
+      setExtractHint(
+        `${message} — enter Type, From, To, Date and Amount manually so you can still save.`
+      );
     } finally {
       setExtracting(false);
     }

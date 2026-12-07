@@ -547,21 +547,29 @@ export function normalizeReceiptMime(
 ): string {
   const lower = (mimeType || '').toLowerCase().split(';')[0].trim();
   if (lower === 'image/jpg') return 'image/jpeg';
+  if (lower === 'image/heif') return 'image/heic';
   if (lower.startsWith('image/') || lower === 'application/pdf') return lower;
   const name = (uriOrName || '').toLowerCase();
   if (name.includes('.pdf')) return 'application/pdf';
   if (name.includes('.png')) return 'image/png';
   if (name.includes('.webp')) return 'image/webp';
   if (name.includes('.gif')) return 'image/gif';
+  if (name.includes('.heic') || name.includes('.heif')) return 'image/heic';
   return 'image/jpeg';
 }
 
-/** Ask Worker + Gemini to read amount/date/from/to from a local receipt. Never required to save. */
+const EXTRACT_TIMEOUT_MS = 90_000;
+
+/** Ask Worker + Gemini to read type/from/to/date/amount from a local receipt. Never required to save. */
 export async function extractReceiptFields(input: {
   localUri: string;
   mimeType: string;
 }): Promise<ReceiptExtraction> {
-  const fileResponse = await fetch(input.localUri);
+  // Lazy import avoids circular deps with receipt-prepare → api normalize helpers.
+  const { prepareReceiptForAi } = await import('@/services/receipt-prepare');
+  const prepared = await prepareReceiptForAi(input.localUri, input.mimeType);
+
+  const fileResponse = await fetch(prepared.uri);
   if (!fileResponse.ok) {
     throw new Error('Could not read the local receipt file');
   }
@@ -572,10 +580,13 @@ export async function extractReceiptFields(input: {
   if (body.size === 0) {
     throw new Error('Receipt file is empty');
   }
-  const mimeType = normalizeReceiptMime(
-    input.mimeType || body.type,
-    input.localUri
-  );
+  if (body.size > 12 * 1024 * 1024) {
+    throw new Error('Receipt is too large (over 12MB). Try a clearer photo or a smaller PDF.');
+  }
+  const mimeType = normalizeReceiptMime(prepared.mimeType || body.type, prepared.uri);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), EXTRACT_TIMEOUT_MS);
 
   let response: Response;
   try {
@@ -585,10 +596,24 @@ export async function extractReceiptFields(input: {
         'Content-Type': mimeType,
       },
       body,
+      signal: controller.signal,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Network error';
-    throw new ApiError(0, message);
+    if (
+      (error instanceof Error && error.name === 'AbortError') ||
+      /aborted|timeout/i.test(message)
+    ) {
+      throw new ApiError(0, 'Receipt AI timed out. Check your connection and try again.');
+    }
+    throw new ApiError(
+      0,
+      message === 'Failed to fetch' || message.includes('Network request failed')
+        ? `Cannot reach API at ${apiBaseUrl()}. Check connection and try again.`
+        : message
+    );
+  } finally {
+    clearTimeout(timer);
   }
 
   const payload = (await response.json().catch(() => null)) as
@@ -598,7 +623,12 @@ export async function extractReceiptFields(input: {
   if (!response.ok || !payload?.extraction) {
     throw new ApiError(
       response.status,
-      payload?.error || `Receipt extraction failed (${response.status})`
+      payload?.error ||
+        (response.status === 401
+          ? 'Sign in again to use receipt AI'
+          : response.status === 503
+            ? 'Receipt AI is not configured on the server'
+            : `Receipt extraction failed (${response.status})`)
     );
   }
 

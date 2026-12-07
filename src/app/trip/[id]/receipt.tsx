@@ -54,11 +54,14 @@ export default function ReceiptConfirmScreen() {
           setAmount(extraction.amount.toFixed(2));
           setExtractHint(`Suggested $${extraction.amount.toFixed(2)} — edit if needed.`);
         } else {
-          setExtractHint('Could not read amount — enter it manually.');
+          setExtractHint('Could not read amount from this receipt — enter it manually.');
         }
-      } catch {
+      } catch (cause) {
         if (!cancelled) {
-          setExtractHint('AI read unavailable — enter amount manually.');
+          const detail = cause instanceof Error ? cause.message : '';
+          setExtractHint(
+            `${detail && detail.length < 120 ? detail : 'AI read unavailable'} — enter amount manually.`
+          );
         }
       } finally {
         if (!cancelled) setExtracting(false);
