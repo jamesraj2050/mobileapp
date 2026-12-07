@@ -32,9 +32,9 @@ import {
   normalizeReceiptMime,
 } from '@/services/api';
 import {
-  EXTRACTION_FAILED_HINT,
   buildExtractionHint,
   extractionNeedsRetry,
+  toFriendlyExtractHint,
 } from '@/utils/extraction-hint';
 import type { ExpenseType, TaxWorkOtherType } from '@/types/expense';
 import { deviceCurrency } from '@/utils/currency';
@@ -152,9 +152,10 @@ export default function CaptureTaxWorkReceiptScreen() {
           ' Cloud backup needs a photo of the page (PDFs stay on this device only).';
       }
       setExtractHint(hint);
-    } catch {
+    } catch (error) {
       // Keep every field the user already entered — never wipe the form.
-      setExtractHint(EXTRACTION_FAILED_HINT);
+      // Never surface Blob / ArrayBuffer / other technical errors.
+      setExtractHint(toFriendlyExtractHint(error));
     } finally {
       setExtracting(false);
     }

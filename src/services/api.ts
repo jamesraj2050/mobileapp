@@ -466,6 +466,32 @@ export async function postSync(payload: {
   };
 }
 
+async function binaryUploadAuth() {
+  const { localFileByteSize, postLocalFileBinary } = await import('@/services/receipt-body');
+  return {
+    localFileByteSize,
+    postLocalFileBinary,
+    deps: {
+      apiBaseUrl,
+      loadAccessToken: async () => {
+        let session = await loadAuthSession();
+        if (!session) throw new ApiError(401, 'Not signed in');
+        if (Date.now() >= session.accessExpiresAt - 60_000) {
+          session = await refreshStoredSession(session);
+        }
+        return session.accessToken;
+      },
+      refreshAccessToken: async () => {
+        const session = await loadAuthSession();
+        if (!session) throw new ApiError(401, 'Not signed in');
+        const refreshed = await refreshStoredSession(session);
+        return refreshed.accessToken;
+      },
+      clearSession: clearAuthSession,
+    },
+  };
+}
+
 export async function uploadReceiptAuthenticated(input: {
   localUri: string;
   mimeType: string;
@@ -476,33 +502,34 @@ export async function uploadReceiptAuthenticated(input: {
     '@/services/receipt-prepare'
   );
   const prepared = await prepareReceiptForStorage(input.localUri, input.mimeType);
-  const fileResponse = await fetch(prepared.uri);
-  if (!fileResponse.ok) {
-    throw new Error('Could not read the local receipt file');
-  }
-  const body = await fileResponse.blob();
-  if (body.size > MAX_CLOUD_RECEIPT_BYTES) {
+  const { localFileByteSize, postLocalFileBinary, deps } = await binaryUploadAuth();
+  const size = await localFileByteSize(prepared.uri);
+  if (size > MAX_CLOUD_RECEIPT_BYTES) {
     throw new ApiError(413, 'Receipt is still over 100 KB after compression');
   }
 
-  const response = await authenticatedFetch('/receipts/upload', {
-    method: 'POST',
+  const result = await postLocalFileBinary(deps, {
+    path: '/receipts/upload',
+    fileUri: prepared.uri,
     headers: {
       'Content-Type': prepared.mimeType || 'image/jpeg',
       'X-Trip-Id': input.tripId,
       'X-Expense-Id': input.expenseId,
     },
-    body,
   });
 
-  const payload = (await response.json().catch(() => null)) as
-    | { key?: string; error?: string }
-    | null;
+  const payload = (() => {
+    try {
+      return JSON.parse(result.bodyText) as { key?: string; error?: string };
+    } catch {
+      return null;
+    }
+  })();
 
-  if (!response.ok || !payload?.key) {
+  if (result.status < 200 || result.status >= 300 || !payload?.key) {
     throw new ApiError(
-      response.status,
-      payload?.error || `Receipt upload failed (${response.status})`
+      result.status,
+      payload?.error || `Receipt upload failed (${result.status})`
     );
   }
 
@@ -518,27 +545,33 @@ export async function uploadTaxWorkReceiptAuthenticated(input: {
     '@/services/receipt-prepare'
   );
   const prepared = await prepareReceiptForStorage(input.localUri, input.mimeType);
-  const fileResponse = await fetch(prepared.uri);
-  if (!fileResponse.ok) throw new Error('Could not read the local receipt file');
-  const body = await fileResponse.blob();
-  if (body.size > MAX_CLOUD_RECEIPT_BYTES) {
+  const { localFileByteSize, postLocalFileBinary, deps } = await binaryUploadAuth();
+  const size = await localFileByteSize(prepared.uri);
+  if (size > MAX_CLOUD_RECEIPT_BYTES) {
     throw new ApiError(413, 'Receipt is still over 100 KB after compression');
   }
-  const response = await authenticatedFetch('/tax-work/receipts/upload', {
-    method: 'POST',
+
+  const result = await postLocalFileBinary(deps, {
+    path: '/tax-work/receipts/upload',
+    fileUri: prepared.uri,
     headers: {
       'Content-Type': prepared.mimeType || 'image/jpeg',
       'X-Expense-Id': input.expenseId,
     },
-    body,
   });
-  const payload = (await response.json().catch(() => null)) as
-    | { key?: string; error?: string }
-    | null;
-  if (!response.ok || !payload?.key) {
+
+  const payload = (() => {
+    try {
+      return JSON.parse(result.bodyText) as { key?: string; error?: string };
+    } catch {
+      return null;
+    }
+  })();
+
+  if (result.status < 200 || result.status >= 300 || !payload?.key) {
     throw new ApiError(
-      response.status,
-      payload?.error || `Receipt upload failed (${response.status})`
+      result.status,
+      payload?.error || `Receipt upload failed (${result.status})`
     );
   }
   return { key: payload.key };
@@ -581,68 +614,75 @@ export async function extractReceiptFields(input: {
 }): Promise<ReceiptExtraction> {
   // Lazy import avoids circular deps with receipt-prepare → api normalize helpers.
   const { prepareReceiptForAi } = await import('@/services/receipt-prepare');
+  const { sanitizeExtractErrorMessage } = await import('@/services/receipt-body');
   const prepared = await prepareReceiptForAi(input.localUri, input.mimeType);
+  const { localFileByteSize, postLocalFileBinary, deps } = await binaryUploadAuth();
 
-  const fileResponse = await fetch(prepared.uri);
-  if (!fileResponse.ok) {
-    throw new Error('Could not read the local receipt file');
-  }
-  // Same body path as uploadReceiptAuthenticated. Do NOT rebuild via
-  // `new Blob([Uint8Array])` — React Native throws / corrupts that, so mobile
-  // AI extract failed while web still worked. Worker sniffs PDF/JPEG/PNG magic.
-  const body = await fileResponse.blob();
-  if (body.size === 0) {
-    throw new Error('Receipt file is empty');
-  }
-  if (body.size > 12 * 1024 * 1024) {
-    throw new Error('Receipt is too large (over 12MB). Try a clearer photo or a smaller PDF.');
-  }
-  const mimeType = normalizeReceiptMime(prepared.mimeType || body.type, prepared.uri);
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), EXTRACT_TIMEOUT_MS);
-
-  let response: Response;
+  // Never use fetch(uri).blob() or Blob-from-typed-array on React Native — both throw.
+  let size = 0;
   try {
-    response = await authenticatedFetch('/receipts/extract', {
-      method: 'POST',
-      headers: {
-        'Content-Type': mimeType,
-      },
-      body,
-      signal: controller.signal,
-    });
+    size = await localFileByteSize(prepared.uri);
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Network error';
-    if (
-      (error instanceof Error && error.name === 'AbortError') ||
-      /aborted|timeout/i.test(message)
-    ) {
-      throw new ApiError(0, 'Receipt AI timed out. Check your connection and try again.');
-    }
+    throw new ApiError(0, sanitizeExtractErrorMessage(error));
+  }
+  if (size === 0) {
+    throw new ApiError(0, 'Receipt file is empty');
+  }
+  if (size > 12 * 1024 * 1024) {
     throw new ApiError(
       0,
-      message === 'Failed to fetch' || message.includes('Network request failed')
-        ? `Cannot reach API at ${apiBaseUrl()}. Check connection and try again.`
-        : message
+      'Receipt is too large (over 12MB). Try a clearer photo or a smaller PDF.'
     );
+  }
+  const mimeType = normalizeReceiptMime(prepared.mimeType, prepared.uri);
+
+  let result: { status: number; bodyText: string };
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    result = await Promise.race([
+      postLocalFileBinary(deps, {
+        path: '/receipts/extract',
+        fileUri: prepared.uri,
+        headers: {
+          'Content-Type': mimeType,
+        },
+      }),
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new ApiError(0, 'Receipt AI timed out. Check your connection and try again.'));
+        }, EXTRACT_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (error) {
+    throw new ApiError(0, sanitizeExtractErrorMessage(error));
   } finally {
-    clearTimeout(timer);
+    if (timeoutId) clearTimeout(timeoutId);
   }
 
-  const payload = (await response.json().catch(() => null)) as
-    | { extraction?: ReceiptExtraction; error?: string }
-    | null;
+  const payload = (() => {
+    try {
+      return JSON.parse(result.bodyText) as {
+        extraction?: ReceiptExtraction;
+        error?: string;
+      };
+    } catch {
+      return null;
+    }
+  })();
 
-  if (!response.ok || !payload?.extraction) {
+  if (result.status < 200 || result.status >= 300 || !payload?.extraction) {
     throw new ApiError(
-      response.status,
-      payload?.error ||
-        (response.status === 401
-          ? 'Sign in again to use receipt AI'
-          : response.status === 503
-            ? 'Receipt AI is not configured on the server'
-            : `Receipt extraction failed (${response.status})`)
+      result.status,
+      sanitizeExtractErrorMessage(
+        new Error(
+          payload?.error ||
+            (result.status === 401
+              ? 'Sign in again to use receipt AI'
+              : result.status === 503
+                ? 'Receipt AI is not configured on the server'
+                : `Receipt extraction failed (${result.status})`)
+        )
+      )
     );
   }
 

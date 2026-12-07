@@ -1,7 +1,7 @@
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
-import { Platform } from 'react-native';
 
 import { isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
+import { localFileByteSize } from '@/services/receipt-body';
 
 /** Hard limit for every receipt object stored in R2 / cloud. */
 export const MAX_CLOUD_RECEIPT_BYTES = 100 * 1024;
@@ -46,13 +46,6 @@ export async function prepareReceiptForAi(
   }
 }
 
-async function blobSize(uri: string): Promise<number> {
-  const response = await fetch(uri);
-  if (!response.ok) throw new Error('Could not read prepared receipt');
-  const blob = await response.blob();
-  return blob.size;
-}
-
 /**
  * Compress for cloud storage: must be ≤ 100 KB JPEG.
  * Runs after AI extract on a separate copy so compression never hurts extraction.
@@ -69,7 +62,6 @@ export async function prepareReceiptForStorage(
   if (isPdfMimeOrUri(normalized, uri)) {
     // Feasible conversion needs pdf.js (web) or a native PDF renderer (mobile build).
     // Do not silently upload the PDF — surface a clear next step instead.
-    void Platform.OS;
     throw new PdfNeedsImageError();
   }
 
@@ -86,7 +78,8 @@ export async function prepareReceiptForStorage(
           { compress: quality, format: SaveFormat.JPEG }
         );
         lastUri = saved.uri;
-        const size = await blobSize(saved.uri);
+        // Never use fetch(uri).blob() on native — that rebuilds Blob from ArrayBuffer.
+        const size = await localFileByteSize(saved.uri);
         if (size > 0 && size <= MAX_CLOUD_RECEIPT_BYTES) {
           return { uri: saved.uri, mimeType: 'image/jpeg' };
         }
@@ -96,7 +89,7 @@ export async function prepareReceiptForStorage(
     }
   }
 
-  const finalSize = await blobSize(lastUri).catch(() => Number.POSITIVE_INFINITY);
+  const finalSize = await localFileByteSize(lastUri).catch(() => Number.POSITIVE_INFINITY);
   if (finalSize <= MAX_CLOUD_RECEIPT_BYTES) {
     return { uri: lastUri, mimeType: 'image/jpeg' };
   }

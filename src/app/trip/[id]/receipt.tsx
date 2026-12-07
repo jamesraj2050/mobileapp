@@ -9,7 +9,7 @@ import { Spacing } from '@/constants/theme';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { extractReceiptFields, isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
-import { EXTRACTION_FAILED_HINT, extractionNeedsRetry } from '@/utils/extraction-hint';
+import { extractionNeedsRetry, toFriendlyExtractHint } from '@/utils/extraction-hint';
 
 function paramString(value: string | string[] | undefined): string {
   if (typeof value === 'string') return value;
@@ -73,10 +73,10 @@ export default function ReceiptConfirmScreen() {
             "We couldn't read this receipt automatically. Please fill in the details."
           );
         }
-      } catch {
+      } catch (error) {
         if (!cancelled && generation === extractGeneration.current) {
           // Keep amount if the user already typed one — never wipe the form.
-          setExtractHint(EXTRACTION_FAILED_HINT);
+          setExtractHint(toFriendlyExtractHint(error));
         }
       } finally {
         if (!cancelled && generation === extractGeneration.current) {

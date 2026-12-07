@@ -37,9 +37,9 @@ import { useTheme } from '@/hooks/use-theme';
 import { extractReceiptFields, isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
 import type { ExpenseDetails, ExpenseType, MealPeriod } from '@/types/expense';
 import {
-  EXTRACTION_FAILED_HINT,
   buildExtractionHint,
   extractionNeedsRetry,
+  toFriendlyExtractHint,
 } from '@/utils/extraction-hint';
 import { formatPlaceName, todayIso } from '@/utils/format';
 
@@ -140,15 +140,17 @@ export default function AddExpenseScreen() {
       const filled: string[] = [];
       const detectedType = extraction.type;
 
-      if (detectedType) {
-        setType(detectedType);
-        filled.push('type');
-      }
-
+      // Pre-select type whenever AI can detect it (or infer transport from route).
       const transport =
         detectedType != null
           ? isTransportType(detectedType)
           : Boolean(extraction.from || extraction.to);
+      const resolvedType =
+        detectedType ?? (transport ? ('flight' as const) : null);
+      if (resolvedType) {
+        setType(resolvedType);
+        filled.push('type');
+      }
 
       if (transport) {
         if (extraction.from) {
@@ -159,22 +161,18 @@ export default function AddExpenseScreen() {
           setToLocation(formatPlaceName(extraction.to));
           filled.push('to');
         }
-        if (!detectedType && (extraction.from || extraction.to)) {
-          setType('flight');
-          filled.push('type');
-        }
       } else {
         // Clear route fields for meal / accommodation / parking / other
         setFromLocation('');
         setToLocation('');
-        if (detectedType === 'accommodation' && extraction.merchant) {
+        if (resolvedType === 'accommodation' && extraction.merchant) {
           setHotelName(extraction.merchant);
           filled.push('hotel');
         }
-        if (detectedType === 'meal' && extraction.merchant && !notes.trim()) {
+        if (resolvedType === 'meal' && extraction.merchant && !notes.trim()) {
           setNotes(extraction.merchant);
         }
-        if (detectedType === 'parking' && extraction.merchant && !notes.trim()) {
+        if (resolvedType === 'parking' && extraction.merchant && !notes.trim()) {
           setNotes(extraction.merchant);
         }
       }
@@ -198,9 +196,10 @@ export default function AddExpenseScreen() {
           ' Cloud backup needs a photo of the page (PDFs stay on this device only).';
       }
       setExtractHint(hint);
-    } catch {
+    } catch (error) {
       // Keep every field the user already entered — never wipe the form.
-      setExtractHint(EXTRACTION_FAILED_HINT);
+      // Never surface Blob / ArrayBuffer / other technical errors.
+      setExtractHint(toFriendlyExtractHint(error));
     } finally {
       setExtracting(false);
     }
