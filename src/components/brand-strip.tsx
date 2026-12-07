@@ -47,7 +47,6 @@ export function BrandStrip({
   const homeButtonRef = useRef<View>(null);
   const [menuAnimation] = useState(() => new Animated.Value(0));
   const hasNavigation = Boolean(onBack || onHome);
-  const stackAddOnSecondRow = Boolean(onAdd);
 
   useEffect(() => {
     if (!menuOpen) {
@@ -199,11 +198,12 @@ export function BrandStrip({
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={addLabel ?? 'Create new trip'}
-      style={({ pressed }) => [
-        stackAddOnSecondRow ? styles.addActionStacked : styles.addAction,
-        pressed && styles.pressed,
-      ]}>
-      {addLabel ? <Text style={styles.addHint}>{addLabel} →</Text> : null}
+      style={({ pressed }) => [styles.addAction, pressed && styles.pressed]}>
+      {addLabel ? (
+        <Text style={styles.addHint} numberOfLines={1}>
+          {addLabel} →
+        </Text>
+      ) : null}
       <View style={styles.addButton}>
         <Text style={styles.addLabel}>+</Text>
       </View>
@@ -211,16 +211,15 @@ export function BrandStrip({
   ) : null;
 
   return (
-    <View style={[styles.strip, stackAddOnSecondRow && styles.stripStacked, style]}>
+    <View style={[styles.strip, style]}>
       {accountMenu}
       <View style={styles.primaryRow}>
         {navControl}
         <ArkLogo height={hasNavigation ? 28 : 40} onDark />
-        {titleControl}
+        <View style={styles.titleSlot}>{titleControl}</View>
         {textActionControl}
-        {stackAddOnSecondRow ? null : addControl}
+        {addControl}
       </View>
-      {stackAddOnSecondRow ? <View style={styles.addRow}>{addControl}</View> : null}
     </View>
   );
 }
@@ -234,26 +233,22 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.three,
     backgroundColor: '#000000',
   },
-  stripStacked: {
-    gap: Spacing.two,
-  },
   primaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
+    minHeight: 40,
   },
-  addRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
+  titleSlot: {
+    flex: 1,
+    minWidth: 0,
   },
   title: {
     fontSize: 16,
     fontWeight: '700',
-    flex: 1,
     color: '#ffffff',
   },
   titleButton: {
-    flex: 1,
     paddingVertical: 6,
   },
   clickableTitle: {
@@ -290,22 +285,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   addAction: {
-    marginLeft: 'auto',
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-  },
-  addActionStacked: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+    maxWidth: '42%',
   },
   addHint: {
     color: '#ffffff',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
   },
   textAction: {
+    flexShrink: 0,
     marginLeft: 'auto',
     borderWidth: 1,
     borderColor: '#ffffff',
