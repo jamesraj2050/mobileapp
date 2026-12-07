@@ -19,6 +19,7 @@ import {
 
 import { BrandStrip } from '@/components/brand-strip';
 import { CurrencyPicker } from '@/components/currency-picker';
+import { ExtractionNotice } from '@/components/extraction-notice';
 import { FieldInput, FieldLabel, PrimaryButton, Screen } from '@/components/ui-kit';
 import { isTransportType, TAX_WORK_EXPENSE_TYPES } from '@/constants/expense-types';
 import { Brand, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -30,7 +31,11 @@ import {
   isPdfMimeOrUri,
   normalizeReceiptMime,
 } from '@/services/api';
-import { buildExtractionHint } from '@/utils/extraction-hint';
+import {
+  EXTRACTION_FAILED_HINT,
+  buildExtractionHint,
+  extractionNeedsRetry,
+} from '@/utils/extraction-hint';
 import type { ExpenseType, TaxWorkOtherType } from '@/types/expense';
 import { deviceCurrency } from '@/utils/currency';
 import { formatPlaceName, parseDateInput, todayIso } from '@/utils/format';
@@ -138,17 +143,18 @@ export default function CaptureTaxWorkReceiptScreen() {
         ...(detectedFrom ? ['from'] : []),
         ...(detectedTo ? ['to'] : []),
       ];
-      setExtractHint(
-        buildExtractionHint(extraction, filledFields, {
-          combinedRoute: extraction.combinedRoute,
-          includeRouteFields: isTransportType(detectedType),
-        })
-      );
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'Could not read receipt';
-      setExtractHint(
-        `${message} — enter Type, From, To, Date and Amount manually so you can still save.`
-      );
+      let hint = buildExtractionHint(extraction, filledFields, {
+        combinedRoute: extraction.combinedRoute,
+        includeRouteFields: isTransportType(detectedType),
+      });
+      if (isPdfMimeOrUri(mimeType, uri)) {
+        hint +=
+          ' Cloud backup needs a photo of the page (PDFs stay on this device only).';
+      }
+      setExtractHint(hint);
+    } catch {
+      // Keep every field the user already entered — never wipe the form.
+      setExtractHint(EXTRACTION_FAILED_HINT);
     } finally {
       setExtracting(false);
     }
@@ -499,8 +505,20 @@ export default function CaptureTaxWorkReceiptScreen() {
               <Text style={styles.attached}>✓ Receipt attached</Text>
             </View>
           ) : null}
-          {extractHint ? (
-            <Text style={[styles.hint, { color: colors.textSecondary }]}>{extractHint}</Text>
+          {extractHint && !extracting ? (
+            <ExtractionNotice
+              message={extractHint}
+              showRetry={Boolean(receiptUri && draftId) && extractionNeedsRetry(extractHint)}
+              retrying={extracting}
+              onRetry={() => {
+                if (!receiptUri || !draftId) return;
+                void applyExtraction(
+                  receiptUri,
+                  receiptMime ?? normalizeReceiptMime(null, receiptUri),
+                  draftId
+                );
+              }}
+            />
           ) : null}
 
           <View style={styles.dateSection}>

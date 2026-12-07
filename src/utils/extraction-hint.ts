@@ -21,7 +21,6 @@ export function buildExtractionHint(
       .filter((item): item is FieldKey => (FIELD_ORDER as readonly string[]).includes(item))
   );
 
-  // Also credit fields present on the extraction object even if caller naming differs.
   if (extraction.type) present.add('type');
   if (includeRoute && extraction.from) present.add('from');
   if (includeRoute && extraction.to) present.add('to');
@@ -36,12 +35,26 @@ export function buildExtractionHint(
       : '';
 
   if (filledLabels.length === 0) {
-    return `Could not read ${expected.join(', ')} from this receipt — enter them manually.`;
+    return "We couldn't read this receipt automatically. Please fill in the details.";
   }
 
   if (missingLabels.length === 0) {
     return `Filled ${filledLabels.join(', ')} from the receipt.${routeNote} Edit if needed.`;
   }
 
-  return `Filled ${filledLabels.join(', ')}. Still need ${missingLabels.join(', ')} — enter those manually.${routeNote}`;
+  return `We filled ${filledLabels.join(', ')}. Still needed: ${missingLabels.join(', ')}.${routeNote}`;
+}
+
+/** Friendly copy when the extract request itself fails (network / AI). */
+export const EXTRACTION_FAILED_HINT =
+  "We couldn't read this receipt automatically. Please fill in the details.";
+
+/** True when the hint means the user still needs to complete or retry AI. */
+export function extractionNeedsRetry(hint: string | null | undefined): boolean {
+  if (!hint) return false;
+  return (
+    /couldn't read|still needed|please add|please fill|enter .* manually|unavailable|timed out|try again/i.test(
+      hint
+    )
+  );
 }

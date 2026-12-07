@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 
 import { BrandStrip } from '@/components/brand-strip';
+import { ExtractionNotice } from '@/components/extraction-notice';
 import {
   FieldInput,
   FieldLabel,
@@ -35,7 +36,11 @@ import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { extractReceiptFields, isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
 import type { ExpenseDetails, ExpenseType, MealPeriod } from '@/types/expense';
-import { buildExtractionHint } from '@/utils/extraction-hint';
+import {
+  EXTRACTION_FAILED_HINT,
+  buildExtractionHint,
+  extractionNeedsRetry,
+} from '@/utils/extraction-hint';
 import { formatPlaceName, todayIso } from '@/utils/format';
 
 function paramString(value: string | string[] | undefined): string {
@@ -184,21 +189,18 @@ export default function AddExpenseScreen() {
         filled.push('amount');
       }
 
-      setExtractHint(
-        buildExtractionHint(extraction, filled, {
-          combinedRoute: extraction.combinedRoute,
-          includeRouteFields: true,
-        })
-      );
-    } catch (e) {
-      const detail = e instanceof Error ? e.message : '';
-      const short =
-        detail && detail.length < 140
-          ? detail
-          : 'Could not read this receipt automatically';
-      setExtractHint(
-        `${short} — enter Type, From, To, Date and Amount manually so you can still save.`
-      );
+      let hint = buildExtractionHint(extraction, filled, {
+        combinedRoute: extraction.combinedRoute,
+        includeRouteFields: true,
+      });
+      if (isPdfMimeOrUri(mimeType, uri)) {
+        hint +=
+          ' Cloud backup needs a photo of the page (PDFs stay on this device only).';
+      }
+      setExtractHint(hint);
+    } catch {
+      // Keep every field the user already entered — never wipe the form.
+      setExtractHint(EXTRACTION_FAILED_HINT);
     } finally {
       setExtracting(false);
     }
@@ -416,7 +418,18 @@ export default function AddExpenseScreen() {
             Reading receipt with AI…
           </Text>
         ) : extractHint ? (
-          <Text style={[styles.ocrHint, { color: colors.textSecondary }]}>{extractHint}</Text>
+          <ExtractionNotice
+            message={extractHint}
+            showRetry={Boolean(receiptUri) && extractionNeedsRetry(extractHint)}
+            retrying={extracting}
+            onRetry={() => {
+              if (!receiptUri) return;
+              void applyExtraction(
+                receiptUri,
+                receiptMime ?? normalizeReceiptMime(null, receiptUri)
+              );
+            }}
+          />
         ) : null}
 
         <FieldLabel>SELECT TYPE</FieldLabel>

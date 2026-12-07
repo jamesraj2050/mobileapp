@@ -53,7 +53,10 @@ export interface Env {
   UPLOAD_SECRET?: string;
 }
 
+/** Max body size for AI extract (Gemini). Storage uploads use the tighter cloud limit. */
 const MAX_RECEIPT_BYTES = 12 * 1024 * 1024;
+/** Hard limit for every object written to R2 — never store larger receipts. */
+const MAX_CLOUD_RECEIPT_BYTES = 100 * 1024;
 
 function corsHeaders(): HeadersInit {
   return {
@@ -1227,21 +1230,28 @@ export default {
         if (!expense) return errorResponse(404, 'Not found');
 
         const normalized = contentTypeHeader.split(';')[0].trim().toLowerCase() || 'image/jpeg';
+        // Storage is JPEG-only under 100 KB. PDFs may still be sent to /receipts/extract.
         const allowed =
-          normalized.startsWith('image/') ||
-          normalized === 'application/pdf' ||
-          normalized === 'application/octet-stream';
-        if (!allowed) return errorResponse(400, 'Only image or PDF uploads are allowed');
+          normalized.startsWith('image/') || normalized === 'application/octet-stream';
+        if (!allowed) {
+          return errorResponse(
+            400,
+            'Only compressed image uploads are allowed (max 100 KB). Convert PDFs to a photo first.'
+          );
+        }
 
         const bytes = await request.arrayBuffer();
         if (bytes.byteLength === 0) return errorResponse(400, 'Empty upload body');
-        if (bytes.byteLength > MAX_RECEIPT_BYTES) {
-          return errorResponse(400, 'Receipt exceeds 12MB limit');
+        if (bytes.byteLength > MAX_CLOUD_RECEIPT_BYTES) {
+          return errorResponse(
+            413,
+            `Receipt exceeds ${MAX_CLOUD_RECEIPT_BYTES} byte cloud storage limit`
+          );
         }
 
-        const ext = extensionForContentType(normalized);
-        const key = `receipts/${user.id}/tax-work/${expenseId}/${crypto.randomUUID()}.${ext}`;
         const storedType = normalized === 'application/octet-stream' ? 'image/jpeg' : normalized;
+        const ext = extensionForContentType(storedType);
+        const key = `receipts/${user.id}/tax-work/${expenseId}/${crypto.randomUUID()}.${ext}`;
         await env.RECEIPTS.put(key, bytes, {
           httpMetadata: { contentType: storedType },
           customMetadata: {
@@ -1278,26 +1288,31 @@ export default {
         if (!expense) return errorResponse(404, 'Not found');
 
         const normalized = contentTypeHeader.split(';')[0].trim().toLowerCase() || 'image/jpeg';
+        // Storage is JPEG-only under 100 KB. PDFs may still be sent to /receipts/extract.
         const allowed =
-          normalized.startsWith('image/') ||
-          normalized === 'application/pdf' ||
-          normalized === 'application/octet-stream';
+          normalized.startsWith('image/') || normalized === 'application/octet-stream';
         if (!allowed) {
-          return errorResponse(400, 'Only image or PDF uploads are allowed');
+          return errorResponse(
+            400,
+            'Only compressed image uploads are allowed (max 100 KB). Convert PDFs to a photo first.'
+          );
         }
 
         const bytes = await request.arrayBuffer();
         if (bytes.byteLength === 0) {
           return errorResponse(400, 'Empty upload body');
         }
-        if (bytes.byteLength > MAX_RECEIPT_BYTES) {
-          return errorResponse(400, 'Receipt exceeds 12MB limit');
+        if (bytes.byteLength > MAX_CLOUD_RECEIPT_BYTES) {
+          return errorResponse(
+            413,
+            `Receipt exceeds ${MAX_CLOUD_RECEIPT_BYTES} byte cloud storage limit`
+          );
         }
 
-        const ext = extensionForContentType(normalized);
-        const key = `receipts/${user.id}/${tripId}/${expenseId}/${crypto.randomUUID()}.${ext}`;
         const storedType =
           normalized === 'application/octet-stream' ? 'image/jpeg' : normalized;
+        const ext = extensionForContentType(storedType);
+        const key = `receipts/${user.id}/${tripId}/${expenseId}/${crypto.randomUUID()}.${ext}`;
 
         await env.RECEIPTS.put(key, bytes, {
           httpMetadata: { contentType: storedType },

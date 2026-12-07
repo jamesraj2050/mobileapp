@@ -1,13 +1,15 @@
 import { Image } from 'expo-image';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { ExtractionNotice } from '@/components/extraction-notice';
 import { FieldInput, FieldLabel, PrimaryButton, Screen } from '@/components/ui-kit';
 import { Spacing } from '@/constants/theme';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { extractReceiptFields, isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
+import { EXTRACTION_FAILED_HINT, extractionNeedsRetry } from '@/utils/extraction-hint';
 
 function paramString(value: string | string[] | undefined): string {
   if (typeof value === 'string') return value;
@@ -36,41 +38,57 @@ export default function ReceiptConfirmScreen() {
   const [extracting, setExtracting] = useState(false);
   const [extractHint, setExtractHint] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
+  const extractGeneration = useRef(0);
 
   useEffect(() => {
     if (!uri) return;
+    const generation = ++extractGeneration.current;
     let cancelled = false;
-    (async () => {
+
+    queueMicrotask(() => {
+      if (cancelled || generation !== extractGeneration.current) return;
       setExtracting(true);
       setExtractHint(null);
+    });
+
+    (async () => {
       try {
         const extraction = await extractReceiptFields({
           localUri: uri,
           mimeType: normalizeReceiptMime(mimeType, uri),
         });
-        if (cancelled) return;
+        if (cancelled || generation !== extractGeneration.current) return;
         if (extraction.amount != null) {
           setDetectedAmount(extraction.amount);
           setAmount(extraction.amount.toFixed(2));
-          setExtractHint(`Suggested $${extraction.amount.toFixed(2)} — edit if needed.`);
+          let hint = `Suggested $${extraction.amount.toFixed(2)} — edit if needed.`;
+          if (isPdf) {
+            hint +=
+              ' Cloud backup needs a photo of the page (PDFs stay on this device only).';
+          }
+          setExtractHint(hint);
         } else {
-          setExtractHint('Could not read amount from this receipt — enter it manually.');
-        }
-      } catch (cause) {
-        if (!cancelled) {
-          const detail = cause instanceof Error ? cause.message : '';
           setExtractHint(
-            `${detail && detail.length < 120 ? detail : 'AI read unavailable'} — enter amount manually.`
+            "We couldn't read this receipt automatically. Please fill in the details."
           );
         }
+      } catch {
+        if (!cancelled && generation === extractGeneration.current) {
+          // Keep amount if the user already typed one — never wipe the form.
+          setExtractHint(EXTRACTION_FAILED_HINT);
+        }
       } finally {
-        if (!cancelled) setExtracting(false);
+        if (!cancelled && generation === extractGeneration.current) {
+          setExtracting(false);
+        }
       }
     })();
+
     return () => {
       cancelled = true;
     };
-  }, [uri, mimeType]);
+  }, [uri, mimeType, isPdf, retryToken]);
 
   const onSave = async () => {
     if (!uri) {
@@ -113,11 +131,22 @@ export default function ReceiptConfirmScreen() {
           style={styles.amountInput}
           editable
         />
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          {extracting
-            ? 'Reading receipt with AI…'
-            : extractHint ?? 'Enter amount manually. You can save immediately.'}
-        </Text>
+        {extracting ? (
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+            Reading receipt with AI…
+          </Text>
+        ) : extractHint ? (
+          <ExtractionNotice
+            message={extractHint}
+            showRetry={Boolean(uri) && extractionNeedsRetry(extractHint)}
+            retrying={extracting}
+            onRetry={() => setRetryToken((value) => value + 1)}
+          />
+        ) : (
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+            Enter amount manually. You can save immediately.
+          </Text>
+        )}
 
         {uri ? (
           <View style={[styles.previewWrap, { backgroundColor: colors.backgroundElement }]}>

@@ -472,16 +472,23 @@ export async function uploadReceiptAuthenticated(input: {
   tripId: string;
   expenseId: string;
 }): Promise<{ key: string }> {
-  const fileResponse = await fetch(input.localUri);
+  const { MAX_CLOUD_RECEIPT_BYTES, prepareReceiptForStorage } = await import(
+    '@/services/receipt-prepare'
+  );
+  const prepared = await prepareReceiptForStorage(input.localUri, input.mimeType);
+  const fileResponse = await fetch(prepared.uri);
   if (!fileResponse.ok) {
     throw new Error('Could not read the local receipt file');
   }
   const body = await fileResponse.blob();
+  if (body.size > MAX_CLOUD_RECEIPT_BYTES) {
+    throw new ApiError(413, 'Receipt is still over 100 KB after compression');
+  }
 
   const response = await authenticatedFetch('/receipts/upload', {
     method: 'POST',
     headers: {
-      'Content-Type': input.mimeType || 'image/jpeg',
+      'Content-Type': prepared.mimeType || 'image/jpeg',
       'X-Trip-Id': input.tripId,
       'X-Expense-Id': input.expenseId,
     },
@@ -507,13 +514,20 @@ export async function uploadTaxWorkReceiptAuthenticated(input: {
   mimeType: string;
   expenseId: string;
 }): Promise<{ key: string }> {
-  const fileResponse = await fetch(input.localUri);
+  const { MAX_CLOUD_RECEIPT_BYTES, prepareReceiptForStorage } = await import(
+    '@/services/receipt-prepare'
+  );
+  const prepared = await prepareReceiptForStorage(input.localUri, input.mimeType);
+  const fileResponse = await fetch(prepared.uri);
   if (!fileResponse.ok) throw new Error('Could not read the local receipt file');
   const body = await fileResponse.blob();
+  if (body.size > MAX_CLOUD_RECEIPT_BYTES) {
+    throw new ApiError(413, 'Receipt is still over 100 KB after compression');
+  }
   const response = await authenticatedFetch('/tax-work/receipts/upload', {
     method: 'POST',
     headers: {
-      'Content-Type': input.mimeType || 'image/jpeg',
+      'Content-Type': prepared.mimeType || 'image/jpeg',
       'X-Expense-Id': input.expenseId,
     },
     body,
