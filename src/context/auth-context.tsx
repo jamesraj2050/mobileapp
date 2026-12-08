@@ -21,13 +21,16 @@ import {
 import {
   ApiError,
   createApplicationSession,
+  deleteCurrentUserAccount,
   requestEmailLoginOtp,
   requestEmailRegistration,
   revokeApplicationSession,
   signInWithEmailPassword,
+  updateCurrentUser,
   verifyEmailLoginOtp,
   verifyEmailRegistration,
   type EmailOtpChallenge,
+  type UserProfile,
 } from '@/services/api';
 import type { AuthSession } from '@/types/expense';
 
@@ -158,6 +161,12 @@ type AuthContextValue = {
   signInWithEmailPassword: (email: string, password: string) => Promise<boolean>;
   requestEmailLoginOtp: (email: string) => Promise<EmailOtpChallenge | null>;
   verifyEmailLoginOtp: (challengeId: string, otp: string) => Promise<boolean>;
+  updateProfile: (input: {
+    name?: string;
+    homeCountry?: string | null;
+    defaultCurrency?: string | null;
+  }) => Promise<UserProfile | null>;
+  deleteAccount: () => Promise<boolean>;
   signOut: () => Promise<void>;
   configured: boolean;
   /** Exact URI to add under Google Cloud → Web client → Authorized redirect URIs */
@@ -556,6 +565,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [finishEmailSession]
   );
 
+  const updateProfile = useCallback(
+    async (input: {
+      name?: string;
+      homeCountry?: string | null;
+      defaultCurrency?: string | null;
+    }) => {
+      setSigningIn(true);
+      setError(null);
+      try {
+        const profile = await updateCurrentUser(input);
+        setSession((current) =>
+          current ? { ...current, user: { ...current.user, ...profile } } : current
+        );
+        return profile;
+      } catch (errorValue) {
+        emailError(errorValue);
+        return null;
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [emailError]
+  );
+
+  const deleteAccount = useCallback(async () => {
+    setSigningIn(true);
+    setError(null);
+    try {
+      await deleteCurrentUserAccount();
+      if (Platform.OS !== 'web') {
+        const { nativeGoogleSignOut } = await import('@/services/native-google-sign-in');
+        await nativeGoogleSignOut().catch(() => {});
+      }
+      clearWebAuthCallbackUrl();
+      setSession(null);
+      return true;
+    } catch (errorValue) {
+      emailError(errorValue);
+      return false;
+    } finally {
+      setSigningIn(false);
+    }
+  }, [emailError]);
+
   const signOut = useCallback(async () => {
     const current = await loadAuthSession();
     if (current?.refreshToken) {
@@ -584,6 +637,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signInWithEmailPassword: emailPasswordSignIn,
       requestEmailLoginOtp: requestLoginOtp,
       verifyEmailLoginOtp: verifyLoginOtp,
+      updateProfile,
+      deleteAccount,
       signOut,
       configured,
       redirectUri: webRedirectUri ?? '',
@@ -599,6 +654,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       emailPasswordSignIn,
       requestLoginOtp,
       verifyLoginOtp,
+      updateProfile,
+      deleteAccount,
       signOut,
       configured,
       webRedirectUri,

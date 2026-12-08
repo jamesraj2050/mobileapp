@@ -11,6 +11,8 @@ export type AuthUser = {
   googleSub: string;
   email: string | null;
   name: string | null;
+  homeCountry: string | null;
+  defaultCurrency: string | null;
 };
 
 export type GoogleClaims = {
@@ -50,6 +52,8 @@ function mapAuthUser(row: Record<string, string | number | null>): AuthUser {
     googleSub: String(row.google_sub),
     email: row.email == null ? null : String(row.email),
     name: row.name == null ? null : String(row.name),
+    homeCountry: row.home_country == null ? null : String(row.home_country),
+    defaultCurrency: row.default_currency == null ? null : String(row.default_currency),
   };
 }
 
@@ -120,7 +124,8 @@ export async function authenticateAppSession(
   const result = await execute(
     databaseUrl,
     authToken,
-    `SELECT users.id, users.google_sub, users.email, users.name
+    `SELECT users.id, users.google_sub, users.email, users.name,
+            users.home_country, users.default_currency
      FROM app_sessions
      INNER JOIN users ON users.id = app_sessions.user_id
      WHERE app_sessions.access_token_hash = ? AND app_sessions.access_expires_at > ?
@@ -142,7 +147,8 @@ export async function refreshAppSession(
     databaseUrl,
     authToken,
     `SELECT app_sessions.id AS session_id, app_sessions.user_id,
-            users.id, users.google_sub, users.email, users.name
+            users.id, users.google_sub, users.email, users.name,
+            users.home_country, users.default_currency
      FROM app_sessions
      INNER JOIN users ON users.id = app_sessions.user_id
      WHERE app_sessions.refresh_token_hash = ? AND app_sessions.refresh_expires_at > ?
@@ -232,7 +238,8 @@ export async function getOrCreateUser(
   const existing = await execute(
     databaseUrl,
     authToken,
-    'SELECT id, google_sub, email, name FROM users WHERE google_sub = ? LIMIT 1',
+    `SELECT id, google_sub, email, name, home_country, default_currency
+     FROM users WHERE google_sub = ? LIMIT 1`,
     [claims.sub]
   );
 
@@ -256,6 +263,8 @@ export async function getOrCreateUser(
       googleSub: String(row.google_sub),
       email,
       name,
+      homeCountry: row.home_country == null ? null : String(row.home_country),
+      defaultCurrency: row.default_currency == null ? null : String(row.default_currency),
     };
   }
 
@@ -268,7 +277,7 @@ export async function getOrCreateUser(
     const emailAccount = await execute(
       databaseUrl,
       authToken,
-      `SELECT id, google_sub, email, name
+      `SELECT id, google_sub, email, name, home_country, default_currency
        FROM users
        WHERE lower(email) = lower(?) AND google_sub LIKE 'email:%'
        LIMIT 1`,
@@ -286,7 +295,14 @@ export async function getOrCreateUser(
          WHERE id = ?`,
         [claims.sub, claims.email, name, now, id]
       );
-      return { id, googleSub: claims.sub, email: claims.email, name };
+      return {
+        id,
+        googleSub: claims.sub,
+        email: claims.email,
+        name,
+        homeCountry: row.home_country == null ? null : String(row.home_country),
+        defaultCurrency: row.default_currency == null ? null : String(row.default_currency),
+      };
     }
   }
 
@@ -304,6 +320,8 @@ export async function getOrCreateUser(
     googleSub: claims.sub,
     email: claims.email ?? null,
     name: claims.name ?? null,
+    homeCountry: null,
+    defaultCurrency: null,
   };
 }
 

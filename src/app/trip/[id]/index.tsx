@@ -24,9 +24,11 @@ import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { resolveReceiptViewUri } from '@/services/api';
-import { loadLocalTrips, receiptCounts, tripTotal } from '@/storage/local-store';
+import { loadLocalTrips, receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
 import type { Expense, Trip } from '@/types/expense';
-import { formatDateShort, formatMoney, syncGlyph } from '@/utils/format';
+import { formatCurrency } from '@/utils/currency';
+import { formatDateShort, syncGlyph } from '@/utils/format';
+import { isTripLocked } from '@/utils/trip-lock';
 
 export default function TripExpensesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -99,8 +101,9 @@ export default function TripExpensesScreen() {
     );
   }
 
-  const total = tripTotal(trip);
+  const totals = tripTotalsByCurrency(trip);
   const counts = receiptCounts(trip);
+  const locked = isTripLocked(trip);
   const title = trip.name || `${trip.from} → ${trip.to}`;
 
   const hasReceipt = (expense: Expense) =>
@@ -250,16 +253,24 @@ export default function TripExpensesScreen() {
             onAction={() => router.push(`/trip/${trip.id}/review`)}
           />
         <Text style={[styles.totalLabel, { color: colors.textSecondary }]}>TOTAL</Text>
-        <Text style={[styles.total, { color: colors.text }]}>{formatMoney(total)}</Text>
+        {totals.length === 0 ? (
+          <Text style={[styles.total, { color: colors.text }]}>{formatCurrency(0, 'USD')}</Text>
+        ) : (
+          totals.map(([currency, amount]) => (
+            <Text key={currency} style={[styles.total, { color: colors.text }]}>
+              {formatCurrency(amount, currency)}
+            </Text>
+          ))
+        )}
 
         <Text style={[styles.summary, { color: colors.textSecondary }]}>
           {counts.expenses} {counts.expenses === 1 ? 'expense' : 'expenses'}
           {'  ·  '}
           {counts.receipts} {counts.receipts === 1 ? 'receipt' : 'receipts'}
-          {trip.status === 'finished' ? '  ·  CLOSED' : ''}
+          {locked ? '  ·  LOCKED' : ''}
         </Text>
 
-        {trip.status === 'active' && (
+        {!locked && (
           <View style={styles.addWrap}>
             <PrimaryButton
               label="+ ADD EXPENSE"
@@ -282,16 +293,16 @@ export default function TripExpensesScreen() {
               <View key={expense.id} style={styles.expenseRow}>
                 <Pressable
                   onPress={() => confirmDeleteExpense(expense)}
-                  disabled={trip.status !== 'active' || deletingExpenseId === expense.id}
-                  accessibilityRole={trip.status === 'active' ? 'button' : undefined}
+                  disabled={locked || deletingExpenseId === expense.id}
+                  accessibilityRole={!locked ? 'button' : undefined}
                   accessibilityLabel={
-                    trip.status === 'active'
-                      ? `Delete ${meta.label} expense ${formatMoney(expense.amount)}`
+                    !locked
+                      ? `Delete ${meta.label} expense ${formatCurrency(expense.amount, expense.currency)}`
                       : undefined
                   }
                   style={({ pressed }) => [
                     styles.expenseMain,
-                    pressed && trip.status === 'active' && styles.expenseMainPressed,
+                    pressed && !locked && styles.expenseMainPressed,
                   ]}>
                   <View style={styles.dateCol}>
                     <Text style={[styles.dateText, { color: colors.textSecondary }]}>
@@ -320,7 +331,9 @@ export default function TripExpensesScreen() {
                     ) : null}
                   </View>
                   <Text style={[styles.amount, { color: colors.text }]}>
-                    {deletingExpenseId === expense.id ? '…' : formatMoney(expense.amount)}
+                    {deletingExpenseId === expense.id
+                      ? '…'
+                      : formatCurrency(expense.amount, expense.currency)}
                   </Text>
                 </Pressable>
                 {receiptAvailable ? (
@@ -428,8 +441,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
   },
   total: {
-    fontSize: 36,
-    fontWeight: '800',
+    fontSize: 16,
+    fontWeight: '500',
     marginTop: 4,
   },
   summary: {
@@ -485,9 +498,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   amount: {
-    fontSize: 15,
-    fontWeight: '700',
-    minWidth: 64,
+    fontSize: 13,
+    fontWeight: '500',
+    minWidth: 72,
     textAlign: 'right',
   },
   receiptBtn: {

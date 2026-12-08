@@ -123,6 +123,7 @@ export default function TaxWorkReceiptsScreen() {
             onBusinessTravel={() => router.replace('/')}
             onTaxWork={() => undefined}
             onSignOut={() => void handleSignOut()}
+            onProfile={() => router.push('/profile')}
           />
           <View style={styles.sectionBanner}>
             <Text style={styles.sectionBannerText}>SELECT TAX YEAR</Text>

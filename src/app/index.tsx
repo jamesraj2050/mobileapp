@@ -1,4 +1,4 @@
-import { Link, Stack, useRouter } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,14 +17,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArkLogo } from '@/components/ark-logo';
 import { BrandStrip } from '@/components/brand-strip';
 import { EmailAuthForm } from '@/components/email-auth-form';
-import { Screen } from '@/components/ui-kit';
+import { PrimaryButton, Screen } from '@/components/ui-kit';
 import { Brand, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
-import { receiptCounts, tripTotal } from '@/storage/local-store';
+import { receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
 import type { Trip } from '@/types/expense';
-import { formatDate, formatMoney, syncGlyph } from '@/utils/format';
+import { formatCurrency } from '@/utils/currency';
+import { formatDate, syncGlyph } from '@/utils/format';
+import { isTripLocked } from '@/utils/trip-lock';
 
 const TRIPS_COLUMN = Math.min(560, MaxContentWidth);
 
@@ -71,6 +73,23 @@ export default function MyTripsScreen() {
       { text: 'Delete', style: 'destructive', onPress: () => void remove() },
     ]);
   };
+
+  const tripsHeader = (
+    <View style={[styles.column, { width: columnWidth, alignSelf: 'center' }]}>
+      <BrandStrip
+        title="Business Travel"
+        onHome={() => router.navigate('/')}
+        onSignOut={() => void handleSignOut()}
+        onBusinessTravel={() => router.replace('/')}
+        onTaxWork={() => router.push('/tax-work')}
+        onProfile={() => router.push('/profile')}
+      />
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Your trips</Text>
+      <View style={styles.addWrap}>
+        <PrimaryButton label="+ ADD A TRIP" onPress={() => router.push('/create-trip')} />
+      </View>
+    </View>
+  );
 
   if (!authReady) {
     return (
@@ -127,31 +146,11 @@ export default function MyTripsScreen() {
         </View>
       ) : trips.length === 0 ? (
         <View style={styles.page}>
-          <View
-            style={[
-              styles.headerBlock,
-              { width: columnWidth, paddingTop: headerTopPad },
-            ]}>
-            <BrandStrip
-              title="Business Travel"
-              onHome={() => router.navigate('/')}
-              onSignOut={() => void handleSignOut()}
-              onBusinessTravel={() => router.replace('/')}
-              onTaxWork={() => router.push('/tax-work')}
-              onAdd={() => router.push('/create-trip')}
-              addLabel="Add a Trip"
-            />
-          </View>
-          <View style={styles.emptyBodyArea}>
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>No trips yet</Text>
-            <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
-              Create a trip, then add expenses as you travel.
+          <View style={[styles.headerBlock, { width: columnWidth, paddingTop: headerTopPad }]}>
+            {tripsHeader}
+            <Text style={[styles.emptyHint, { color: colors.textSecondary }]}>
+              No trips yet. Add a trip, then capture expenses as you travel.
             </Text>
-            <Link href="/create-trip" asChild>
-              <Pressable style={styles.emptyCta}>
-                <Text style={styles.emptyCtaText}>Create New Trip</Text>
-              </Pressable>
-            </Link>
           </View>
         </View>
       ) : (
@@ -159,19 +158,7 @@ export default function MyTripsScreen() {
           data={trips}
           keyExtractor={(item) => item.id}
           contentContainerStyle={[styles.list, { paddingTop: headerTopPad }]}
-          ListHeaderComponent={
-            <View style={[styles.column, { width: columnWidth, alignSelf: 'center' }]}>
-              <BrandStrip
-                title="Business Travel"
-                onHome={() => router.navigate('/')}
-                onSignOut={() => void handleSignOut()}
-                onBusinessTravel={() => router.replace('/')}
-                onTaxWork={() => router.push('/tax-work')}
-                onAdd={() => router.push('/create-trip')}
-                addLabel="Add a Trip"
-              />
-            </View>
-          }
+          ListHeaderComponent={tripsHeader}
           renderItem={({ item }) => (
             <View style={[styles.column, { width: columnWidth, alignSelf: 'center' }]}>
               <TripRow
@@ -200,7 +187,7 @@ function TripRow({
   deleting: boolean;
 }) {
   const colors = useTheme();
-  const total = tripTotal(trip);
+  const totals = tripTotalsByCurrency(trip);
   const { expenses } = receiptCounts(trip);
 
   return (
@@ -223,8 +210,8 @@ function TripRow({
             <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
               {syncGlyph(trip.syncStatus)}
             </Text>
-            {trip.status === 'finished' ? (
-              <Text style={[styles.badge, { color: colors.textSecondary }]}>FINISHED</Text>
+            {isTripLocked(trip) ? (
+              <Text style={[styles.badge, { color: colors.textSecondary }]}>LOCKED</Text>
             ) : (
               <Text style={[styles.badgeActive, { color: Brand.primary }]}>ACTIVE</Text>
             )}
@@ -235,7 +222,15 @@ function TripRow({
           {'  ·  '}
           {expenses} {expenses === 1 ? 'expense' : 'expenses'}
         </Text>
-        <Text style={[styles.total, { color: colors.text }]}>{formatMoney(total)}</Text>
+        {totals.length === 0 ? (
+          <Text style={[styles.total, { color: colors.text }]}>{formatCurrency(0, 'USD')}</Text>
+        ) : (
+          totals.map(([currency, amount]) => (
+            <Text key={currency} style={[styles.total, { color: colors.text }]}>
+              {formatCurrency(amount, currency)}
+            </Text>
+          ))
+        )}
       </Pressable>
       <Pressable
         onPress={onDelete}
@@ -291,13 +286,19 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: Spacing.four,
   },
-  emptyBodyArea: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: Spacing.five,
-    paddingBottom: Spacing.six,
-    gap: Spacing.two,
+  sectionTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    marginTop: Spacing.four,
+    marginBottom: Spacing.two,
+  },
+  addWrap: {
+    marginBottom: Spacing.three,
+  },
+  emptyHint: {
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: Spacing.one,
   },
   column: {
     maxWidth: TRIPS_COLUMN,
@@ -370,8 +371,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   total: {
-    fontSize: 22,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '500',
     marginTop: Spacing.one,
   },
   centered: {
@@ -390,17 +391,5 @@ const styles = StyleSheet.create({
     fontSize: 15,
     textAlign: 'center',
     marginBottom: Spacing.three,
-  },
-  emptyCta: {
-    backgroundColor: Brand.primary,
-    paddingHorizontal: Spacing.four,
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignSelf: 'center',
-  },
-  emptyCtaText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 16,
   },
 });

@@ -198,6 +198,8 @@ export async function ensureSchema(databaseUrl: string, authToken: string): Prom
       await addColumnIfMissing(databaseUrl, authToken, 'expenses', 'receipt_detected_amount', 'REAL');
       await addColumnIfMissing(databaseUrl, authToken, 'expenses', 'local_receipt_uri', 'TEXT');
       await addColumnIfMissing(databaseUrl, authToken, 'expenses', 'details_json', 'TEXT');
+      // Trip expenses gain per-row currency (Profile default used when AI cannot read it).
+      await addColumnIfMissing(databaseUrl, authToken, 'expenses', 'currency', 'TEXT');
       await addColumnIfMissing(
         databaseUrl,
         authToken,
@@ -212,6 +214,8 @@ export async function ensureSchema(databaseUrl: string, authToken: string): Prom
         'currency',
         "TEXT NOT NULL DEFAULT 'AUD'"
       );
+      await addColumnIfMissing(databaseUrl, authToken, 'users', 'home_country', 'TEXT');
+      await addColumnIfMissing(databaseUrl, authToken, 'users', 'default_currency', 'TEXT');
 
       await executeBatch(databaseUrl, authToken, [
         {

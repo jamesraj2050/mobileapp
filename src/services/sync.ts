@@ -138,6 +138,7 @@ async function syncMetadata(userId: string, local: Trip[]): Promise<Trip[]> {
               type: expense.type,
               date: expense.date,
               amount: expense.amount,
+              currency: expense.currency,
               description: expense.description,
               details: expense.details ?? {},
               receiptUri: expense.receiptUri,

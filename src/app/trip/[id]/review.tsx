@@ -5,7 +5,6 @@ import { useState } from 'react';
 import {
   Alert,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,38 +15,27 @@ import {
 import { BrandStrip } from '@/components/brand-strip';
 import { PrimaryButton, Screen, SecondaryButton } from '@/components/ui-kit';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
-import { receiptCounts, tripTotal } from '@/storage/local-store';
+import { receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
 import {
   buildExpenseStatementHtml,
   expenseStatementFileName,
 } from '@/utils/expense-statement';
-import { formatDateRange, formatMoney } from '@/utils/format';
-
-function downloadHtmlOnWeb(html: string, fileName: string): void {
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${fileName}.html`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
+import { formatCurrency } from '@/utils/currency';
+import { formatDateRange } from '@/utils/format';
+import { printHtmlAsPdfOnWeb } from '@/utils/report-web';
+import { isTripLocked } from '@/utils/trip-lock';
 
 export default function ReviewTripScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { getTrip, finishTrip } = useTrips();
-  const { signOut } = useAuth();
+  const { getTrip, lockTrip, unlockTrip } = useTrips();
   const trip = getTrip(id);
   const router = useRouter();
   const colors = useTheme();
   const { width } = useWindowDimensions();
   const columnWidth = Math.min(Math.min(560, MaxContentWidth), width - Spacing.four * 2);
-  const [finishing, setFinishing] = useState(false);
+  const [locking, setLocking] = useState(false);
   const [statementBusy, setStatementBusy] = useState(false);
   const [statementUri, setStatementUri] = useState<string | null>(null);
 
@@ -61,7 +49,7 @@ export default function ReviewTripScreen() {
     );
   }
 
-  const total = tripTotal(trip);
+  const totals = tripTotalsByCurrency(trip);
   const counts = receiptCounts(trip);
 
   const statementHtml = () => buildExpenseStatementHtml(trip);
@@ -83,7 +71,7 @@ export default function ReviewTripScreen() {
     setStatementBusy(true);
     try {
       if (Platform.OS === 'web') {
-        downloadHtmlOnWeb(statementHtml(), expenseStatementFileName(trip));
+        printHtmlAsPdfOnWeb(statementHtml());
         return;
       }
       const uri = await ensureStatementPdf();
@@ -104,50 +92,54 @@ export default function ReviewTripScreen() {
     }
   };
 
-  const finishAndCreateStatement = async () => {
-    setFinishing(true);
+  const locked = isTripLocked(trip);
+
+  const doLock = async () => {
+    setLocking(true);
     try {
-      await finishTrip(trip.id);
-      if (Platform.OS !== 'web') {
-        await ensureStatementPdf();
-      }
+      await lockTrip(trip.id);
     } catch (error) {
       Alert.alert(
-        'Could not finish trip',
+        'Could not lock report',
         error instanceof Error ? error.message : 'Please try again.'
       );
     } finally {
-      setFinishing(false);
+      setLocking(false);
     }
   };
 
-  const onFinish = () => {
+  const onLock = () => {
     const message =
-      'This closes the trip and creates a trip report. You can still view and share it.';
+      'Locking freezes this trip so expenses cannot be added or deleted. You can still generate the report, and unlock later to edit.';
     if (Platform.OS === 'web') {
-      if (globalThis.confirm(`Finish trip?\n\n${message}`)) {
-        void finishAndCreateStatement();
+      if (globalThis.confirm(`Lock report?\n\n${message}`)) {
+        void doLock();
       }
       return;
     }
 
-    Alert.alert(
-      'Finish trip?',
-      message,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Finish Trip',
-          style: 'default',
-          onPress: () => void finishAndCreateStatement(),
-        },
-      ]
-    );
+    Alert.alert('Lock report?', message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Lock report',
+        style: 'default',
+        onPress: () => void doLock(),
+      },
+    ]);
   };
 
-  const handleSignOut = async () => {
-    await signOut();
-    router.replace('/');
+  const onUnlock = async () => {
+    setLocking(true);
+    try {
+      await unlockTrip(trip.id);
+    } catch (error) {
+      Alert.alert(
+        'Could not unlock report',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setLocking(false);
+    }
   };
 
   return (
@@ -169,7 +161,15 @@ export default function ReviewTripScreen() {
           <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
             Total expenses
           </Text>
-          <Text style={[styles.total, { color: colors.text }]}>{formatMoney(total)}</Text>
+          {totals.length === 0 ? (
+            <Text style={[styles.total, { color: colors.text }]}>{formatCurrency(0, 'USD')}</Text>
+          ) : (
+            totals.map(([currency, amount]) => (
+              <Text key={currency} style={[styles.total, { color: colors.text }]}>
+                {formatCurrency(amount, currency)}
+              </Text>
+            ))
+          )}
 
           <View style={styles.stats}>
             <Stat label="Expenses" value={String(counts.expenses)} />
@@ -189,61 +189,30 @@ export default function ReviewTripScreen() {
           )}
 
           <View style={styles.actions}>
-            {trip.status === 'active' ? (
-              <View style={styles.activeActions}>
-                <SecondaryButton
-                  label={statementBusy ? 'PREPARING…' : 'GENERATE REPORT'}
-                  onPress={() => void generateReport()}
-                  disabled={statementBusy || finishing}
-                />
-                <PrimaryButton
-                  label={finishing ? 'FINISHING…' : 'FINISH TRIP'}
-                  onPress={onFinish}
-                  disabled={finishing || statementBusy}
-                />
-              </View>
+            {locked ? (
+              <Text style={[styles.lockedBadge, { color: colors.textSecondary }]}>
+                Locked — expenses cannot be added or deleted
+              </Text>
+            ) : null}
+
+            <PrimaryButton
+              label={statementBusy ? 'PREPARING…' : 'GENERATE REPORT'}
+              onPress={() => void generateReport()}
+              disabled={statementBusy || locking}
+            />
+
+            {locked ? (
+              <SecondaryButton
+                label={locking ? 'UNLOCKING…' : 'UNLOCK REPORT'}
+                onPress={() => void onUnlock()}
+                disabled={locking || statementBusy}
+              />
             ) : (
-              <>
-                <Text style={[styles.finished, { color: '#1B8A4A' }]}>
-                  ✓ Trip finished. Trip report ready.
-                </Text>
-                <View style={styles.finalActionRow}>
-                  <Pressable
-                    onPress={() => router.replace('/')}
-                    accessibilityRole="button"
-                    style={({ pressed }) => [
-                      styles.finalActionButton,
-                      styles.closeButton,
-                      pressed && styles.finalActionPressed,
-                    ]}>
-                    <Text style={styles.closeButtonText}>CLOSE TRIP</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void generateReport()}
-                    disabled={statementBusy}
-                    accessibilityRole="button"
-                    style={({ pressed }) => [
-                      styles.finalActionButton,
-                      styles.downloadButton,
-                      pressed && styles.finalActionPressed,
-                      statementBusy && styles.finalActionDisabled,
-                    ]}>
-                    <Text style={styles.downloadButtonText}>
-                      {statementBusy ? 'PREPARING…' : 'GENERATE REPORT'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void handleSignOut()}
-                    accessibilityRole="button"
-                    style={({ pressed }) => [
-                      styles.finalActionButton,
-                      styles.signOutButton,
-                      pressed && styles.signOutPressed,
-                    ]}>
-                    <Text style={styles.signOutText}>SIGN OUT</Text>
-                  </Pressable>
-                </View>
-              </>
+              <SecondaryButton
+                label={locking ? 'LOCKING…' : 'LOCK REPORT'}
+                onPress={onLock}
+                disabled={locking || statementBusy}
+              />
             )}
           </View>
         </View>
@@ -293,13 +262,14 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   total: {
-    fontSize: 36,
-    fontWeight: '800',
+    fontSize: 16,
+    fontWeight: '500',
     marginTop: 4,
-    marginBottom: Spacing.four,
+    marginBottom: Spacing.one,
   },
   stats: {
     gap: Spacing.two,
+    marginTop: Spacing.three,
     marginBottom: Spacing.four,
   },
   statRow: {
@@ -321,64 +291,11 @@ const styles = StyleSheet.create({
   actions: {
     marginTop: 'auto',
     paddingBottom: Spacing.four,
+    gap: Spacing.three,
   },
-  activeActions: {
-    gap: Spacing.two,
-  },
-  finished: {
-    textAlign: 'center',
-    marginBottom: Spacing.three,
-    fontWeight: '700',
-  },
-  finalActionRow: {
-    flexDirection: 'row',
-    gap: Spacing.two,
-  },
-  finalActionButton: {
-    flex: 1,
-    minHeight: 46,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  finalActionPressed: {
-    opacity: 0.72,
-  },
-  finalActionDisabled: {
-    opacity: 0.45,
-  },
-  closeButton: {
-    borderColor: '#111111',
-    backgroundColor: '#111111',
-  },
-  closeButtonText: {
-    color: '#ffffff',
-    fontSize: 11,
+  lockedBadge: {
+    fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
-  },
-  downloadButton: {
-    borderColor: '#00234E',
-    backgroundColor: '#00234E',
-  },
-  downloadButtonText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  signOutButton: {
-    borderWidth: 1,
-    borderColor: '#B00020',
-  },
-  signOutPressed: {
-    backgroundColor: '#FBEAEC',
-  },
-  signOutText: {
-    color: '#B00020',
-    fontSize: 15,
-    fontWeight: '700',
   },
 });

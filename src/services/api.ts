@@ -4,6 +4,7 @@ import {
   loadAuthSession,
   saveAuthSession,
 } from '@/auth/session';
+import { deviceCurrency, deviceRegionCode } from '@/utils/currency';
 import { Platform } from 'react-native';
 
 function apiBaseUrl(): string {
@@ -140,7 +141,12 @@ export async function verifyEmailLoginOtp(
   challengeId: string,
   otp: string
 ): Promise<AuthSession> {
-  return saveSessionResponse('/auth/login/verify-otp', { challengeId, otp });
+  return saveSessionResponse('/auth/login/verify-otp', {
+    challengeId,
+    otp,
+    localeCountry: deviceRegionCode() ?? '',
+    localeCurrency: deviceCurrency(),
+  });
 }
 
 let refreshInFlight: Promise<AuthSession> | null = null;
@@ -199,6 +205,53 @@ async function authenticatedFetch(path: string, init: RequestInit = {}): Promise
     if (response.status === 401) await clearAuthSession();
   }
   return response;
+}
+
+export type UserProfile = AuthSession['user'];
+
+export async function fetchCurrentUser(): Promise<UserProfile> {
+  const response = await authenticatedFetch('/me');
+  const payload = (await response.json().catch(() => null)) as
+    | (UserProfile & { error?: string })
+    | { error?: string }
+    | null;
+  if (!response.ok || !payload || !('id' in payload)) {
+    throw new ApiError(response.status, payload?.error || 'Could not load profile');
+  }
+  return payload;
+}
+
+export async function updateCurrentUser(input: {
+  name?: string;
+  homeCountry?: string | null;
+  defaultCurrency?: string | null;
+}): Promise<UserProfile> {
+  const response = await authenticatedFetch('/me', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | (UserProfile & { error?: string })
+    | { error?: string }
+    | null;
+  if (!response.ok || !payload || !('id' in payload)) {
+    throw new ApiError(response.status, payload?.error || 'Could not save profile');
+  }
+  const session = await loadAuthSession();
+  if (session) {
+    await saveAuthSession({ ...session, user: { ...session.user, ...payload } });
+  }
+  return payload;
+}
+
+export async function deleteCurrentUserAccount(): Promise<void> {
+  const response = await authenticatedFetch('/me', { method: 'DELETE' });
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new ApiError(response.status, payload?.error || 'Could not delete account');
+  }
+  await clearAuthSession();
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -279,6 +332,7 @@ type RemoteExpense = {
   type: string;
   date: string;
   amount: number;
+  currency?: string | null;
   description: string;
   details?: Expense['details'];
   receiptUri: string | null;
@@ -308,6 +362,7 @@ function mapRemoteExpense(expense: RemoteExpense): Expense {
     type: expense.type as Expense['type'],
     date: expense.date,
     amount: expense.amount,
+    currency: expense.currency ?? deviceCurrency(),
     description: expense.description ?? '',
     details: expense.details ?? {},
     receiptUri: expense.receiptUri,
@@ -439,6 +494,7 @@ export async function postSync(payload: {
     type: string;
     date: string;
     amount: number;
+    currency: string;
     description: string;
     details?: Expense['details'];
     receiptUri: string | null;
@@ -583,6 +639,8 @@ export async function uploadTaxWorkReceiptAuthenticated(input: {
 export type ReceiptExtraction = {
   type: 'flight' | 'car' | 'taxi' | 'bus' | 'train' | 'meal' | 'accommodation' | 'parking' | 'other' | null;
   amount: number | null;
+  /** ISO 4217 when the receipt clearly shows it; null if unknown. */
+  currency: string | null;
   date: string | null;
   from: string | null;
   to: string | null;
@@ -709,7 +767,11 @@ export async function extractReceiptFields(input: {
     );
   }
 
-  return payload.extraction;
+  return {
+    ...payload.extraction,
+    // Older Workers may omit currency — treat as unread.
+    currency: payload.extraction.currency ?? null,
+  };
 }
 
 export function isPdfMimeOrUri(mimeType?: string | null, uri?: string | null): boolean {

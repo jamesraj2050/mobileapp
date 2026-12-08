@@ -25,6 +25,8 @@ export type ReceiptExpenseType =
 export type ReceiptExtraction = {
   type: ReceiptExpenseType | null;
   amount: number | null;
+  /** ISO 4217 when clearly printed on the receipt; null if unknown/ambiguous. */
+  currency: string | null;
   date: string | null;
   from: string | null;
   to: string | null;
@@ -59,12 +61,13 @@ const ATTEMPT_TIMEOUT_MS = 10_000;
 const EXTRACT_PROMPT = `Extract expense fields from this receipt, ticket, boarding pass, e-ticket, invoice, bus/train ticket, taxi receipt, or hotel folio.
 
 Return ONLY valid JSON (one object — never an array):
-{"type":"flight"|"car"|"taxi"|"bus"|"train"|"meal"|"accommodation"|"parking"|"other"|null,"amount":number|null,"date":"YYYY-MM-DD"|null,"from":string|null,"to":string|null,"merchant":string|null,"legs":[{"from":string,"to":string,"amount":number|null}]|null}
+{"type":"flight"|"car"|"taxi"|"bus"|"train"|"meal"|"accommodation"|"parking"|"other"|null,"amount":number|null,"currency":"ISO-4217"|null,"date":"YYYY-MM-DD"|null,"from":string|null,"to":string|null,"merchant":string|null,"legs":[{"from":string,"to":string,"amount":number|null}]|null}
 
-Fill type, date, amount whenever visible. Prefer a best-guess type over null.
+Fill type, date, amount, currency whenever visible. Prefer a best-guess type over null.
 flight=airline/boarding/PNR; train=IRCTC/railway; bus=coach/RedBus; taxi=Uber/Ola/cab; car=rental; meal=restaurant; accommodation=hotel; parking=garage.
 Travel: set from/to (city or IATA). Multi-leg one fare → first origin, final destination, that total.
-date=YYYY-MM-DD. amount=number only.`;
+date=YYYY-MM-DD. amount=number only (no currency symbols in amount).
+currency=ISO 4217 uppercase (INR, AUD, USD, EUR, …). Map ₹/Rs/INR→INR; €→EUR; £→GBP; A$/AU$→AUD; US$/USD→USD; C$→CAD; NZ$→NZD; S$→SGD. Bare "$" alone is ambiguous → currency null unless text clearly says Australian or US dollars. Airport or merchant country is only a weak hint after an explicit code/symbol; never override a clear opposite symbol. If amount is missing, set currency null.`;
 
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -85,6 +88,7 @@ const RESPONSE_SCHEMA = {
       ],
     },
     amount: { type: 'NUMBER', nullable: true },
+    currency: { type: 'STRING', nullable: true },
     date: { type: 'STRING', nullable: true },
     from: { type: 'STRING', nullable: true },
     to: { type: 'STRING', nullable: true },
@@ -102,7 +106,7 @@ const RESPONSE_SCHEMA = {
       },
     },
   },
-  required: ['type', 'amount', 'date', 'from', 'to', 'merchant'],
+  required: ['type', 'amount', 'currency', 'date', 'from', 'to', 'merchant'],
 };
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -378,6 +382,64 @@ function resolveRoute(parsed: Record<string, unknown>): {
   };
 }
 
+/** Map model currency / symbol text to ISO 4217, or null when ambiguous. */
+function normalizeCurrencyCode(raw: unknown, amount: number | null): string | null {
+  if (amount == null) return null;
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value) return null;
+
+  const upper = value.toUpperCase().replace(/\s+/g, '');
+  const symbolMap: Record<string, string> = {
+    '₹': 'INR',
+    RS: 'INR',
+    'RS.': 'INR',
+    INR: 'INR',
+    '€': 'EUR',
+    EUR: 'EUR',
+    '£': 'GBP',
+    GBP: 'GBP',
+    'A$': 'AUD',
+    'AU$': 'AUD',
+    AUD: 'AUD',
+    'US$': 'USD',
+    USD: 'USD',
+    'C$': 'CAD',
+    CAD: 'CAD',
+    'NZ$': 'NZD',
+    NZD: 'NZD',
+    'S$': 'SGD',
+    SGD: 'SGD',
+    '¥': 'JPY',
+    JPY: 'JPY',
+    CNY: 'CNY',
+    RMB: 'CNY',
+    HKD: 'HKD',
+    'HK$': 'HKD',
+    AED: 'AED',
+    CHF: 'CHF',
+    ZAR: 'ZAR',
+    MYR: 'MYR',
+    RM: 'MYR',
+    THB: 'THB',
+    '฿': 'THB',
+    IDR: 'IDR',
+    RP: 'IDR',
+    PHP: 'PHP',
+    '₱': 'PHP',
+    KRW: 'KRW',
+    '₩': 'KRW',
+    SAR: 'SAR',
+  };
+  if (symbolMap[upper] || symbolMap[value]) {
+    return symbolMap[upper] ?? symbolMap[value]!;
+  }
+  // Bare "$" or unknown token → do not guess.
+  if (upper === '$' || upper === 'DOLLAR' || upper === 'DOLLARS') return null;
+  if (/^[A-Z]{3}$/.test(upper)) return upper;
+  return null;
+}
+
 function parseExtraction(text: string): ReceiptExtraction {
   const cleaned = text
     .replace(/^```json\s*/i, '')
@@ -399,6 +461,7 @@ function parseExtraction(text: string): ReceiptExtraction {
   const result: ReceiptExtraction = {
     type,
     amount: route.amount,
+    currency: normalizeCurrencyCode(parsed.currency, route.amount),
     date: normalizeDate(parsed.date),
     from: route.from,
     to: route.to,
