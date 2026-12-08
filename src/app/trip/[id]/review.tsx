@@ -5,7 +5,6 @@ import { useState } from 'react';
 import {
   Alert,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,7 +15,6 @@ import {
 import { BrandStrip } from '@/components/brand-strip';
 import { PrimaryButton, Screen, SecondaryButton } from '@/components/ui-kit';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
@@ -32,7 +30,6 @@ import { isTripLocked } from '@/utils/trip-lock';
 export default function ReviewTripScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { getTrip, lockTrip, unlockTrip } = useTrips();
-  const { signOut } = useAuth();
   const trip = getTrip(id);
   const router = useRouter();
   const colors = useTheme();
@@ -145,11 +142,6 @@ export default function ReviewTripScreen() {
     }
   };
 
-  const handleSignOut = async () => {
-    await signOut();
-    router.replace('/');
-  };
-
   return (
     <Screen>
       <Stack.Screen options={{ headerShown: false }} />
@@ -222,29 +214,6 @@ export default function ReviewTripScreen() {
                 disabled={locking || statementBusy}
               />
             )}
-
-            <View style={styles.finalActionRow}>
-              <Pressable
-                onPress={() => router.replace('/')}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  styles.finalActionButton,
-                  styles.closeButton,
-                  pressed && styles.finalActionPressed,
-                ]}>
-                <Text style={styles.closeButtonText}>BACK TO TRIPS</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void handleSignOut()}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  styles.finalActionButton,
-                  styles.signOutButton,
-                  pressed && styles.signOutPressed,
-                ]}>
-                <Text style={styles.signOutText}>SIGN OUT</Text>
-              </Pressable>
-            </View>
           </View>
         </View>
       </ScrollView>
@@ -293,13 +262,14 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   total: {
-    fontSize: 36,
-    fontWeight: '800',
+    fontSize: 16,
+    fontWeight: '500',
     marginTop: 4,
-    marginBottom: Spacing.four,
+    marginBottom: Spacing.one,
   },
   stats: {
     gap: Spacing.two,
+    marginTop: Spacing.three,
     marginBottom: Spacing.four,
   },
   statRow: {
@@ -321,70 +291,11 @@ const styles = StyleSheet.create({
   actions: {
     marginTop: 'auto',
     paddingBottom: Spacing.four,
-  },
-  activeActions: {
-    gap: Spacing.two,
+    gap: Spacing.three,
   },
   lockedBadge: {
     fontSize: 14,
     fontWeight: '700',
-    marginBottom: Spacing.two,
     textAlign: 'center',
-  },
-  finished: {
-    textAlign: 'center',
-    marginBottom: Spacing.three,
-    fontWeight: '700',
-  },
-  finalActionRow: {
-    flexDirection: 'row',
-    gap: Spacing.two,
-  },
-  finalActionButton: {
-    flex: 1,
-    minHeight: 46,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  finalActionPressed: {
-    opacity: 0.72,
-  },
-  finalActionDisabled: {
-    opacity: 0.45,
-  },
-  closeButton: {
-    borderColor: '#111111',
-    backgroundColor: '#111111',
-  },
-  closeButtonText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  downloadButton: {
-    borderColor: '#00234E',
-    backgroundColor: '#00234E',
-  },
-  downloadButtonText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  signOutButton: {
-    borderWidth: 1,
-    borderColor: '#B00020',
-  },
-  signOutPressed: {
-    backgroundColor: '#FBEAEC',
-  },
-  signOutText: {
-    color: '#B00020',
-    fontSize: 15,
-    fontWeight: '700',
   },
 });
