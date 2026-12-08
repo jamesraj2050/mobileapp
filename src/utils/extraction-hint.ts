@@ -21,7 +21,6 @@ export function buildExtractionHint(
       .filter((item): item is FieldKey => (FIELD_ORDER as readonly string[]).includes(item))
   );
 
-  // Also credit fields present on the extraction object even if caller naming differs.
   if (extraction.type) present.add('type');
   if (includeRoute && extraction.from) present.add('from');
   if (includeRoute && extraction.to) present.add('to');
@@ -36,12 +35,52 @@ export function buildExtractionHint(
       : '';
 
   if (filledLabels.length === 0) {
-    return `Could not read ${expected.join(', ')} from this receipt — enter them manually.`;
+    return "We couldn't read this receipt automatically. Please fill in the details.";
   }
 
   if (missingLabels.length === 0) {
     return `Filled ${filledLabels.join(', ')} from the receipt.${routeNote} Edit if needed.`;
   }
 
-  return `Filled ${filledLabels.join(', ')}. Still need ${missingLabels.join(', ')} — enter those manually.${routeNote}`;
+  return `We filled ${filledLabels.join(', ')}. Still needed: ${missingLabels.join(', ')}.${routeNote}`;
+}
+
+/** Friendly copy when the extract request itself fails (network / AI). */
+export const EXTRACTION_FAILED_HINT =
+  "We couldn't read this receipt automatically. Please fill in the details.";
+
+/**
+ * Never show raw native/JS errors (Blob, ArrayBuffer, stack fragments) in the form notice.
+ * Optionally append a short diagnostic code (e.g. AI_TIMEOUT) so the next test is actionable.
+ */
+export function toFriendlyExtractHint(error: unknown): string {
+  const diag =
+    error && typeof error === 'object' && 'diag' in error
+      ? String((error as { diag?: string }).diag || '')
+      : '';
+  const withDiag = (message: string) => (diag ? `${message} (${diag})` : message);
+
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  if (!raw) return withDiag(EXTRACTION_FAILED_HINT);
+  if (/blob|arraybuffer|arraybufferview|native module|exception|stack/i.test(raw)) {
+    return withDiag(EXTRACTION_FAILED_HINT);
+  }
+  if (/timed out|timeout|aborted/i.test(raw)) {
+    return withDiag('Receipt AI timed out. Check your connection and try again.');
+  }
+  if (/failed to fetch|network request failed|cannot reach/i.test(raw)) {
+    return withDiag('Cannot reach the receipt service. Check your connection and try again.');
+  }
+  if (raw.length < 140) return withDiag(raw);
+  return withDiag(EXTRACTION_FAILED_HINT);
+}
+
+/** True when the hint means the user still needs to complete or retry AI. */
+export function extractionNeedsRetry(hint: string | null | undefined): boolean {
+  if (!hint) return false;
+  return (
+    /couldn't read|still needed|please add|please fill|enter .* manually|unavailable|timed out|try again|cannot reach/i.test(
+      hint
+    )
+  );
 }

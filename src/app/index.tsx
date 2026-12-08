@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ArkLogo } from '@/components/ark-logo';
 import { BrandStrip } from '@/components/brand-strip';
@@ -33,8 +34,10 @@ export default function MyTripsScreen() {
   const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const router = useRouter();
   const colors = useTheme();
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const columnWidth = Math.min(TRIPS_COLUMN, width - Spacing.four * 2);
+  const headerTopPad = Math.max(insets.top, Spacing.three);
   const handleSignOut = async () => {
     await signOut();
     router.replace('/');
@@ -123,8 +126,12 @@ export default function MyTripsScreen() {
           <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>{error}</Text>
         </View>
       ) : trips.length === 0 ? (
-        <View style={styles.centered}>
-          <View style={[styles.column, { width: columnWidth }]}>
+        <View style={styles.page}>
+          <View
+            style={[
+              styles.headerBlock,
+              { width: columnWidth, paddingTop: headerTopPad },
+            ]}>
             <BrandStrip
               title="Business Travel"
               onHome={() => router.navigate('/')}
@@ -134,6 +141,8 @@ export default function MyTripsScreen() {
               onAdd={() => router.push('/create-trip')}
               addLabel="Add a Trip"
             />
+          </View>
+          <View style={styles.emptyBodyArea}>
             <Text style={[styles.emptyTitle, { color: colors.text }]}>No trips yet</Text>
             <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
               Create a trip, then add expenses as you travel.
@@ -149,7 +158,7 @@ export default function MyTripsScreen() {
         <FlatList
           data={trips}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingTop: headerTopPad }]}
           ListHeaderComponent={
             <View style={[styles.column, { width: columnWidth, alignSelf: 'center' }]}>
               <BrandStrip
@@ -274,12 +283,27 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: Spacing.two,
   },
+  page: {
+    flex: 1,
+  },
+  headerBlock: {
+    maxWidth: TRIPS_COLUMN,
+    alignSelf: 'center',
+    paddingHorizontal: Spacing.four,
+  },
+  emptyBodyArea: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.five,
+    paddingBottom: Spacing.six,
+    gap: Spacing.two,
+  },
   column: {
     maxWidth: TRIPS_COLUMN,
   },
   list: {
     paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.three,
     paddingBottom: Spacing.six,
     gap: Spacing.two,
   },
@@ -361,7 +385,6 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '700',
     textAlign: 'center',
-    marginTop: Spacing.two,
   },
   emptyBody: {
     fontSize: 15,

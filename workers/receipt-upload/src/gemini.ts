@@ -1,7 +1,14 @@
 /**
  * Gemini vision extraction for receipts / tickets.
  * Secret: GEMINI_API_KEY (wrangler secret put GEMINI_API_KEY)
- * Optional: GEMINI_MODEL (default gemini-2.5-flash)
+ * Optional: GEMINI_MODEL (default gemini-3.5-flash-lite)
+ *
+ * Speed rules:
+ * - One primary flash-lite/flash call with JSON mime type
+ * - Hard per-attempt timeout (~10s)
+ * - At most one fast fallback model
+ * - Images always inline (no Files API round trip)
+ * - PDFs try inline first; Files API only if inline fails once
  */
 
 export type ReceiptExpenseType =
@@ -26,54 +33,77 @@ export type ReceiptExtraction = {
   combinedRoute?: boolean;
 };
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+export type ExtractDiagCode =
+  | 'OK'
+  | 'AI_TIMEOUT'
+  | 'AI_HTTP'
+  | 'AI_BLOCKED'
+  | 'AI_EMPTY'
+  | 'AI_PARSE'
+  | 'AI_UPLOAD'
+  | 'AI_NO_MODEL';
 
-/** Try these if the preferred model is retired / unavailable. */
-const FALLBACK_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-flash-latest',
-];
+export type ExtractResult = {
+  extraction: ReceiptExtraction;
+  diag: ExtractDiagCode;
+  model: string;
+  ms: number;
+  attempts: number;
+};
+
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+/** Single fast fallback only — never a long sequential chain. */
+const FAST_FALLBACK_MODEL = 'gemini-flash-lite-latest';
+const ATTEMPT_TIMEOUT_MS = 10_000;
 
 const EXTRACT_PROMPT = `Extract expense fields from this receipt, ticket, boarding pass, e-ticket, invoice, bus/train ticket, taxi receipt, or hotel folio.
 
-Return ONLY valid JSON (one object — never an array of expenses):
-{
-  "type": "flight"|"car"|"taxi"|"bus"|"train"|"meal"|"accommodation"|"parking"|"other"|null,
-  "amount": number or null,
-  "date": "YYYY-MM-DD" or null,
-  "from": string or null,
-  "to": string or null,
-  "merchant": string or null,
-  "legs": [{"from": string, "to": string, "amount": number or null}] or omit
-}
+Return ONLY valid JSON (one object — never an array):
+{"type":"flight"|"car"|"taxi"|"bus"|"train"|"meal"|"accommodation"|"parking"|"other"|null,"amount":number|null,"date":"YYYY-MM-DD"|null,"from":string|null,"to":string|null,"merchant":string|null,"legs":[{"from":string,"to":string,"amount":number|null}]|null}
 
-Always try to fill type, date, and amount. Prefer a best-guess type over null when clues exist.
+Fill type, date, amount whenever visible. Prefer a best-guess type over null.
+flight=airline/boarding/PNR; train=IRCTC/railway; bus=coach/RedBus; taxi=Uber/Ola/cab; car=rental; meal=restaurant; accommodation=hotel; parking=garage.
+Travel: set from/to (city or IATA). Multi-leg one fare → first origin, final destination, that total.
+date=YYYY-MM-DD. amount=number only.`;
 
-Type classification (pick exactly one):
-- flight: airline e-ticket, boarding pass, PNR, flight number (AI/6E/UA/etc.), airport codes, gate/seat, baggage
-- train: railway ticket, IRCTC, seat/coach, train name/number
-- bus: coach/bus ticket, boarding point, operator like RedBus
-- taxi: taxi, cab, Uber, Ola, Lyft, auto-rickshaw, rideshare trip receipt
-- car: car rental / hire agreement (Hertz, Avis, Zoomcar), not a taxi trip
-- meal: restaurant, cafe, food court, coffee, bar food bill
-- accommodation: hotel folio, lodging, Airbnb, check-in/out nights
-- parking: parking ticket / garage fee
-- other: only when none of the above fit
-
-Travel route fields:
-- For flight/car/taxi/bus/train: fill from and to (city, station, or IATA like BLR, DEL).
-- For meal/accommodation/parking: from and to must be null; omit legs.
-- Airline tickets: date=first departure date; merchant=airline; amount=total paid/fare if shown.
-
-Multi-leg itineraries (connecting flights/trains/buses):
-- ONE total fare for the journey → from=FIRST origin, to=FINAL destination, amount=that total. Example BLR→SIN→PER with one total → from="BLR", to="PER". Do NOT create separate expenses per leg.
-- Optionally include "legs"; still set collapsed top-level from/to/amount.
-- EACH leg has its OWN fare and no grand total → use primary/first paid segment only (do not sum, do not force first→final).
-- Single-leg: from/to are that segment.
-
-date MUST be ISO YYYY-MM-DD (convert 07 Dec 2026, 07-DEC-2026, etc.).
-amount is a number only (no currency symbols). Use null when truly unknown — do not invent values.`;
+const RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    type: {
+      type: 'STRING',
+      nullable: true,
+      enum: [
+        'flight',
+        'car',
+        'taxi',
+        'bus',
+        'train',
+        'meal',
+        'accommodation',
+        'parking',
+        'other',
+      ],
+    },
+    amount: { type: 'NUMBER', nullable: true },
+    date: { type: 'STRING', nullable: true },
+    from: { type: 'STRING', nullable: true },
+    to: { type: 'STRING', nullable: true },
+    merchant: { type: 'STRING', nullable: true },
+    legs: {
+      type: 'ARRAY',
+      nullable: true,
+      items: {
+        type: 'OBJECT',
+        properties: {
+          from: { type: 'STRING', nullable: true },
+          to: { type: 'STRING', nullable: true },
+          amount: { type: 'NUMBER', nullable: true },
+        },
+      },
+    },
+  },
+  required: ['type', 'amount', 'date', 'from', 'to', 'merchant'],
+};
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -90,15 +120,12 @@ export function sniffReceiptMime(bytes: ArrayBuffer, declared?: string): string 
   const u8 = new Uint8Array(bytes);
   const declaredMime = (declared || '').split(';')[0].trim().toLowerCase();
 
-  // %PDF
   if (u8.length >= 4 && u8[0] === 0x25 && u8[1] === 0x50 && u8[2] === 0x44 && u8[3] === 0x46) {
     return 'application/pdf';
   }
-  // JPEG
   if (u8.length >= 3 && u8[0] === 0xff && u8[1] === 0xd8 && u8[2] === 0xff) {
     return 'image/jpeg';
   }
-  // PNG
   if (
     u8.length >= 8 &&
     u8[0] === 0x89 &&
@@ -108,7 +135,6 @@ export function sniffReceiptMime(bytes: ArrayBuffer, declared?: string): string 
   ) {
     return 'image/png';
   }
-  // WEBP: RIFF....WEBP
   if (
     u8.length >= 12 &&
     u8[0] === 0x52 &&
@@ -122,8 +148,6 @@ export function sniffReceiptMime(bytes: ArrayBuffer, declared?: string): string 
   ) {
     return 'image/webp';
   }
-
-  // HEIC/HEIF (common iOS gallery) — ftyp....heic/heif/mif1
   if (u8.length >= 12 && u8[4] === 0x66 && u8[5] === 0x74 && u8[6] === 0x79 && u8[7] === 0x70) {
     const brand = String.fromCharCode(u8[8]!, u8[9]!, u8[10]!, u8[11]!).toLowerCase();
     if (brand.includes('heic') || brand.includes('heif') || brand === 'mif1' || brand === 'msf1') {
@@ -178,15 +202,12 @@ function normalizeDate(raw: unknown): string | null {
     const y = slash[3]!;
     return `${y}-${m}-${d}`;
   }
-  // Flight tickets: "07 Dec 2026", "07-Dec-2026", "Dec 07, 2026"
-  const dmyMon =
-    /^(\d{1,2})[\s\-/.]+([A-Za-z]{3,9})[\s\-/.]+(\d{4})$/.exec(trimmed);
+  const dmyMon = /^(\d{1,2})[\s\-/.]+([A-Za-z]{3,9})[\s\-/.]+(\d{4})$/.exec(trimmed);
   if (dmyMon) {
     const month = MONTHS[dmyMon[2]!.toLowerCase()];
     if (month) return `${dmyMon[3]}-${month}-${dmyMon[1]!.padStart(2, '0')}`;
   }
-  const monDmy =
-    /^([A-Za-z]{3,9})[\s\-/.]+(\d{1,2}),?[\s\-/.]+(\d{4})$/.exec(trimmed);
+  const monDmy = /^([A-Za-z]{3,9})[\s\-/.]+(\d{1,2}),?[\s\-/.]+(\d{4})$/.exec(trimmed);
   if (monDmy) {
     const month = MONTHS[monDmy[1]!.toLowerCase()];
     if (month) return `${monDmy[3]}-${month}-${monDmy[2]!.padStart(2, '0')}`;
@@ -209,7 +230,6 @@ function normalizePlace(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim().replace(/\s+/g, ' ');
   if (!trimmed) return null;
-  // Keep IATA airport codes (BLR, DEL) uppercase.
   if (/^[A-Za-z]{3}$/.test(trimmed)) return trimmed.toUpperCase();
   return trimmed
     .split(' ')
@@ -252,6 +272,7 @@ function normalizeType(raw: unknown): ReceiptExpenseType | null {
     rail: 'train',
     railway: 'train',
     irctc: 'train',
+    vandebharat: 'train',
     meal: 'meal',
     food: 'meal',
     restaurant: 'meal',
@@ -273,7 +294,6 @@ function normalizeType(raw: unknown): ReceiptExpenseType | null {
   return aliases[key] ?? null;
 }
 
-/** Infer type from merchant / route text when model omitted type. */
 function inferTypeFromClues(input: {
   type: ReceiptExpenseType | null;
   from: string | null;
@@ -283,15 +303,14 @@ function inferTypeFromClues(input: {
   if (input.type) return input.type;
   const hay = `${input.merchant ?? ''} ${input.from ?? ''} ${input.to ?? ''}`.toLowerCase();
   if (/uber|ola|lyft|taxi|cab|auto[\s-]?rickshaw|rapido/.test(hay)) return 'taxi';
-  if (/irctc|railway|rail\b|train/.test(hay)) return 'train';
+  if (/irctc|railway|rail\b|train|vande\s*bharat/.test(hay)) return 'train';
   if (/redbus|bus\b|coach/.test(hay)) return 'bus';
   if (/hotel|marriott|hilton|hyatt|airbnb|resort|inn\b/.test(hay)) return 'accommodation';
   if (/parking|garage/.test(hay)) return 'parking';
   if (/restaurant|cafe|coffee|starbucks|mcdonald|pizza|dining|meal/.test(hay)) return 'meal';
   if (/hertz|avis|enterprise|zoomcar|rental/.test(hay)) return 'car';
-  if (/airline|airways|boarding|flight|\b[a-z]{3}\b.*\b[a-z]{3}\b/.test(hay)) {
-    // Two IATA-like tokens with merchant/route often means flight.
-    if (input.from && input.to) return 'flight';
+  if (/airline|airways|boarding|flight|singapore\s*air|indigo|qatar|emirates/.test(hay)) {
+    return 'flight';
   }
   if (input.from && input.to) return 'flight';
   return null;
@@ -317,10 +336,6 @@ function parseLegs(raw: unknown): ParsedLeg[] {
     .filter((leg): leg is ParsedLeg => leg != null);
 }
 
-/**
- * Multi-leg + one total fare → first origin to final destination with that total.
- * Per-leg fares or single-leg → keep top-level / first segment behavior.
- */
 function resolveRoute(parsed: Record<string, unknown>): {
   from: string | null;
   to: string | null;
@@ -339,7 +354,6 @@ function resolveRoute(parsed: Record<string, unknown>): {
     const separateFarePerLeg = pricedLegs.length === legs.length;
 
     if (!separateFarePerLeg) {
-      // One journey total (or amount only on top-level / a single leg).
       return {
         from: firstFrom ?? topFrom,
         to: finalTo ?? topTo,
@@ -348,7 +362,6 @@ function resolveRoute(parsed: Record<string, unknown>): {
       };
     }
 
-    // Each leg priced separately — do not force first→final or sum fares.
     return {
       from: topFrom ?? firstFrom,
       to: topTo ?? legs[0]!.to,
@@ -406,7 +419,7 @@ type GeminiPart =
   | { file_data: { mime_type: string; file_uri: string } };
 
 type GeminiResponse = {
-  error?: { message?: string };
+  error?: { message?: string; code?: number };
   promptFeedback?: { blockReason?: string };
   candidates?: {
     finishReason?: string;
@@ -419,80 +432,142 @@ async function uploadFileToGemini(input: {
   mimeType: string;
   bytes: ArrayBuffer;
 }): Promise<string> {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/upload/v1beta/files?key=${encodeURIComponent(input.apiKey)}`,
-    {
-      method: 'POST',
-      headers: {
-        'X-Goog-Upload-Protocol': 'raw',
-        'X-Goog-Upload-Command': 'upload, finalize',
-        'X-Goog-Upload-Header-Content-Length': String(input.bytes.byteLength),
-        'X-Goog-Upload-Header-Content-Type': input.mimeType,
-        'Content-Type': input.mimeType,
-      },
-      body: input.bytes,
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/upload/v1beta/files?key=${encodeURIComponent(input.apiKey)}`,
+      {
+        method: 'POST',
+        headers: {
+          'X-Goog-Upload-Protocol': 'raw',
+          'X-Goog-Upload-Command': 'upload, finalize',
+          'X-Goog-Upload-Header-Content-Length': String(input.bytes.byteLength),
+          'X-Goog-Upload-Header-Content-Type': input.mimeType,
+          'Content-Type': input.mimeType,
+        },
+        body: input.bytes,
+        signal: controller.signal,
+      }
+    );
+
+    const payload = (await response.json().catch(() => null)) as {
+      file?: { uri?: string; name?: string };
+      error?: { message?: string };
+    } | null;
+
+    if (!response.ok || !payload?.file?.uri) {
+      throw new Error(payload?.error?.message || `Gemini file upload failed (${response.status})`);
     }
-  );
-
-  const payload = (await response.json().catch(() => null)) as {
-    file?: { uri?: string; name?: string };
-    error?: { message?: string };
-  } | null;
-
-  if (!response.ok || !payload?.file?.uri) {
-    throw new Error(payload?.error?.message || `Gemini file upload failed (${response.status})`);
+    return payload.file.uri;
+  } finally {
+    clearTimeout(timer);
   }
-  return payload.file.uri;
 }
 
 async function generateExtraction(input: {
   apiKey: string;
   model: string;
   parts: GeminiPart[];
-}): Promise<{ ok: true; text: string } | { ok: false; error: string; retryModel: boolean }> {
+}): Promise<
+  | { ok: true; text: string; ms: number }
+  | { ok: false; error: string; diag: ExtractDiagCode; retryModel: boolean; ms: number }
+> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(input.model)}:generateContent?key=${encodeURIComponent(input.apiKey)}`;
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: input.parts }],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: input.parts }],
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: 384,
+          responseMimeType: 'application/json',
+          responseSchema: RESPONSE_SCHEMA,
+        },
+      }),
+    });
 
-  const payload = (await response.json().catch(() => null)) as GeminiResponse | null;
+    const payload = (await response.json().catch(() => null)) as GeminiResponse | null;
+    const ms = Date.now() - started;
 
-  if (!response.ok) {
-    const message = payload?.error?.message || `Gemini request failed (${response.status})`;
-    const retryModel =
-      response.status === 404 || /no longer available|not found/i.test(message);
-    return { ok: false, error: message, retryModel };
+    if (!response.ok) {
+      const message = payload?.error?.message || `Gemini request failed (${response.status})`;
+      const retryModel =
+        response.status === 404 ||
+        response.status === 429 ||
+        /no longer available|not found|overloaded|quota/i.test(message);
+      return { ok: false, error: message, diag: 'AI_HTTP', retryModel, ms };
+    }
+
+    if (payload?.promptFeedback?.blockReason) {
+      return {
+        ok: false,
+        error: `Gemini blocked the receipt (${payload.promptFeedback.blockReason})`,
+        diag: 'AI_BLOCKED',
+        retryModel: false,
+        ms,
+      };
+    }
+
+    const candidate = payload?.candidates?.[0];
+    const text = candidate?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+    if (!text.trim()) {
+      const reason = candidate?.finishReason || 'empty';
+      return {
+        ok: false,
+        error: `Gemini returned no text (${reason})`,
+        diag: 'AI_EMPTY',
+        retryModel: reason !== 'SAFETY',
+        ms,
+      };
+    }
+
+    return { ok: true, text, ms };
+  } catch (error) {
+    const ms = Date.now() - started;
+    const message = error instanceof Error ? error.message : String(error);
+    if (/abort/i.test(message)) {
+      return {
+        ok: false,
+        error: `Gemini timed out after ${ATTEMPT_TIMEOUT_MS}ms`,
+        diag: 'AI_TIMEOUT',
+        retryModel: true,
+        ms,
+      };
+    }
+    return { ok: false, error: message, diag: 'AI_HTTP', retryModel: true, ms };
+  } finally {
+    clearTimeout(timer);
   }
+}
 
-  if (payload?.promptFeedback?.blockReason) {
-    return {
-      ok: false,
-      error: `Gemini blocked the receipt (${payload.promptFeedback.blockReason})`,
-      retryModel: false,
-    };
+export class ExtractError extends Error {
+  diag: ExtractDiagCode;
+  model: string;
+  ms: number;
+  attempts: number;
+
+  constructor(input: {
+    message: string;
+    diag: ExtractDiagCode;
+    model: string;
+    ms: number;
+    attempts: number;
+  }) {
+    super(input.message);
+    this.name = 'ExtractError';
+    this.diag = input.diag;
+    this.model = input.model;
+    this.ms = input.ms;
+    this.attempts = input.attempts;
   }
-
-  const candidate = payload?.candidates?.[0];
-  const text = candidate?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
-  if (!text.trim()) {
-    const reason = candidate?.finishReason || 'empty';
-    return {
-      ok: false,
-      error: `Gemini returned no text (${reason})`,
-      retryModel: reason === 'SAFETY' ? false : true,
-    };
-  }
-
-  return { ok: true, text };
 }
 
 export async function extractReceiptWithGemini(input: {
@@ -500,69 +575,69 @@ export async function extractReceiptWithGemini(input: {
   model?: string;
   mimeType: string;
   bytes: ArrayBuffer;
-}): Promise<ReceiptExtraction> {
+}): Promise<ExtractResult> {
   const preferred = (input.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
-  const models = [preferred, ...FALLBACK_MODELS.filter((m) => m !== preferred)];
+  const models = [preferred];
+  if (FAST_FALLBACK_MODEL !== preferred) models.push(FAST_FALLBACK_MODEL);
+
   const mimeType = sniffReceiptMime(input.bytes, input.mimeType);
   const isPdf = mimeType === 'application/pdf';
-
+  const started = Date.now();
+  let attempts = 0;
   let lastError = 'Gemini request failed';
+  let lastDiag: ExtractDiagCode = 'AI_NO_MODEL';
+  let lastModel = preferred;
 
-  // PDFs: prefer Files API (more reliable than huge inline base64). Images: inline first.
-  let fileUri: string | null = null;
-  if (isPdf) {
-    try {
-      fileUri = await uploadFileToGemini({
-        apiKey: input.apiKey,
-        mimeType,
-        bytes: input.bytes,
-      });
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : 'Gemini PDF upload failed';
-      // Fall through to inline attempt.
-    }
-  }
-
-  const buildParts = (): GeminiPart[] => {
-    if (fileUri) {
-      return [
-        { file_data: { mime_type: mimeType, file_uri: fileUri } },
-        { text: EXTRACT_PROMPT },
-      ];
-    }
-    return [
-      { inline_data: { mime_type: mimeType, data: arrayBufferToBase64(input.bytes) } },
-      { text: EXTRACT_PROMPT },
-    ];
-  };
+  const inlineParts = (): GeminiPart[] => [
+    { inline_data: { mime_type: mimeType, data: arrayBufferToBase64(input.bytes) } },
+    { text: EXTRACT_PROMPT },
+  ];
 
   for (const model of models) {
-    let result = await generateExtraction({
+    attempts += 1;
+    lastModel = model;
+    const result = await generateExtraction({
       apiKey: input.apiKey,
       model,
-      parts: buildParts(),
+      parts: inlineParts(),
     });
 
-    // If file upload path failed earlier and inline also fails for PDF, stop with clear error.
+    console.log('extract_attempt', {
+      model,
+      ok: result.ok,
+      ms: result.ms,
+      bytes: input.bytes.byteLength,
+      mimeType,
+      diag: result.ok ? 'OK' : result.diag,
+    });
+
     if (!result.ok) {
       lastError = result.error;
-      if (result.retryModel) continue;
-      // Non-retryable for this model; try next model anyway for SAFETY/empty occasionally.
-      if (/no longer available|not found/i.test(result.error)) continue;
+      lastDiag = result.diag;
+      if (!result.retryModel) break;
       continue;
     }
 
     try {
-      return parseExtraction(result.text);
+      const extraction = parseExtraction(result.text);
+      return {
+        extraction,
+        diag: 'OK',
+        model,
+        ms: Date.now() - started,
+        attempts,
+      };
     } catch {
       lastError = 'Gemini returned unparseable extraction';
+      lastDiag = 'AI_PARSE';
     }
   }
 
-  // Last resort for PDF: if Files API wasn't used, try it now then generate once.
-  if (isPdf && !fileUri) {
+  // PDFs only: one Files API attempt if inline failed (images never use Files API).
+  if (isPdf) {
+    attempts += 1;
     try {
-      fileUri = await uploadFileToGemini({
+      const fileUri = await uploadFileToGemini({
         apiKey: input.apiKey,
         mimeType,
         bytes: input.bytes,
@@ -575,12 +650,33 @@ export async function extractReceiptWithGemini(input: {
           { text: EXTRACT_PROMPT },
         ],
       });
-      if (result.ok) return parseExtraction(result.text);
+      console.log('extract_pdf_file_api', {
+        ok: result.ok,
+        ms: result.ms,
+        diag: result.ok ? 'OK' : result.diag,
+      });
+      if (result.ok) {
+        return {
+          extraction: parseExtraction(result.text),
+          diag: 'OK',
+          model: preferred,
+          ms: Date.now() - started,
+          attempts,
+        };
+      }
       lastError = result.error;
+      lastDiag = result.diag;
     } catch (error) {
       lastError = error instanceof Error ? error.message : lastError;
+      lastDiag = 'AI_UPLOAD';
     }
   }
 
-  throw new Error(lastError);
+  throw new ExtractError({
+    message: lastError,
+    diag: lastDiag,
+    model: lastModel,
+    ms: Date.now() - started,
+    attempts,
+  });
 }

@@ -18,6 +18,8 @@ import {
 } from 'react-native';
 
 import { BrandStrip } from '@/components/brand-strip';
+import { ExpenseTypePicker } from '@/components/expense-type-picker';
+import { ExtractionNotice } from '@/components/extraction-notice';
 import {
   FieldInput,
   FieldLabel,
@@ -35,7 +37,11 @@ import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { extractReceiptFields, isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
 import type { ExpenseDetails, ExpenseType, MealPeriod } from '@/types/expense';
-import { buildExtractionHint } from '@/utils/extraction-hint';
+import {
+  buildExtractionHint,
+  extractionNeedsRetry,
+  toFriendlyExtractHint,
+} from '@/utils/extraction-hint';
 import { formatPlaceName, todayIso } from '@/utils/format';
 
 function paramString(value: string | string[] | undefined): string {
@@ -55,7 +61,8 @@ export default function AddExpenseScreen() {
   const { width } = useWindowDimensions();
   const columnWidth = Math.min(Math.min(560, MaxContentWidth), width - Spacing.four * 2);
 
-  const [type, setType] = useState<ExpenseType>('meal');
+  /** null while AI is reading so Meal is never shown as a false default. */
+  const [type, setType] = useState<ExpenseType | null>(null);
   const [date, setDate] = useState(todayIso());
   const [amount, setAmount] = useState('');
   const [notes, setNotes] = useState('');
@@ -105,7 +112,8 @@ export default function AddExpenseScreen() {
     [fromLocation, toLocation, stayStartDate, stayEndDate, hotelName, mealPeriod]
   );
 
-  const summary = buildExpenseDescription(type, details, notes);
+  const activeType: ExpenseType = type ?? 'other';
+  const summary = buildExpenseDescription(activeType, details, notes);
 
   if (!trip) {
     return (
@@ -129,21 +137,25 @@ export default function AddExpenseScreen() {
 
   const applyExtraction = async (uri: string, mimeType: string) => {
     setExtracting(true);
-    setExtractHint(null);
+    setExtractHint('Reading receipt… this usually takes a few seconds.');
+    // Do not leave Meal selected while AI runs — clear until we know the type.
+    setType(null);
     try {
       const extraction = await extractReceiptFields({ localUri: uri, mimeType });
       const filled: string[] = [];
       const detectedType = extraction.type;
 
-      if (detectedType) {
-        setType(detectedType);
-        filled.push('type');
-      }
-
+      // Pre-select type whenever AI can detect it (or infer transport from route).
       const transport =
         detectedType != null
           ? isTransportType(detectedType)
           : Boolean(extraction.from || extraction.to);
+      const resolvedType =
+        detectedType ?? (transport ? ('flight' as const) : null);
+      if (resolvedType) {
+        setType(resolvedType);
+        filled.push('type');
+      }
 
       if (transport) {
         if (extraction.from) {
@@ -154,22 +166,18 @@ export default function AddExpenseScreen() {
           setToLocation(formatPlaceName(extraction.to));
           filled.push('to');
         }
-        if (!detectedType && (extraction.from || extraction.to)) {
-          setType('flight');
-          filled.push('type');
-        }
       } else {
         // Clear route fields for meal / accommodation / parking / other
         setFromLocation('');
         setToLocation('');
-        if (detectedType === 'accommodation' && extraction.merchant) {
+        if (resolvedType === 'accommodation' && extraction.merchant) {
           setHotelName(extraction.merchant);
           filled.push('hotel');
         }
-        if (detectedType === 'meal' && extraction.merchant && !notes.trim()) {
+        if (resolvedType === 'meal' && extraction.merchant && !notes.trim()) {
           setNotes(extraction.merchant);
         }
-        if (detectedType === 'parking' && extraction.merchant && !notes.trim()) {
+        if (resolvedType === 'parking' && extraction.merchant && !notes.trim()) {
           setNotes(extraction.merchant);
         }
       }
@@ -184,21 +192,19 @@ export default function AddExpenseScreen() {
         filled.push('amount');
       }
 
-      setExtractHint(
-        buildExtractionHint(extraction, filled, {
-          combinedRoute: extraction.combinedRoute,
-          includeRouteFields: true,
-        })
-      );
-    } catch (e) {
-      const detail = e instanceof Error ? e.message : '';
-      const short =
-        detail && detail.length < 140
-          ? detail
-          : 'Could not read this receipt automatically';
-      setExtractHint(
-        `${short} — enter Type, From, To, Date and Amount manually so you can still save.`
-      );
+      let hint = buildExtractionHint(extraction, filled, {
+        combinedRoute: extraction.combinedRoute,
+        includeRouteFields: true,
+      });
+      if (isPdfMimeOrUri(mimeType, uri)) {
+        hint +=
+          ' Cloud backup needs a photo of the page (PDFs stay on this device only).';
+      }
+      setExtractHint(hint);
+    } catch (error) {
+      // Keep every field the user already entered — never wipe the form.
+      // Never surface Blob / ArrayBuffer / other technical errors.
+      setExtractHint(toFriendlyExtractHint(error));
     } finally {
       setExtracting(false);
     }
@@ -210,6 +216,9 @@ export default function AddExpenseScreen() {
     setReceiptMime(mime);
     setReceiptName(name);
     setDetectedAmount(null);
+    setType(null);
+    setExtractHint('Reading receipt… this usually takes a few seconds.');
+    // Kick off AI immediately after capture (compression for cloud sync happens later on upload).
     void applyExtraction(uri, mime);
   };
 
@@ -289,6 +298,10 @@ export default function AddExpenseScreen() {
   };
 
   const onSave = async () => {
+    if (!type) {
+      Alert.alert('Type required', 'Select the expense type (or wait for AI to finish).');
+      return;
+    }
     const parsed = Number(amount.replace(/[^0-9.]/g, ''));
     if (!Number.isFinite(parsed) || parsed <= 0) {
       Alert.alert('Amount required', 'Enter a valid amount greater than zero.');
@@ -350,6 +363,11 @@ export default function AddExpenseScreen() {
         ) : (
           <PrimaryButton label="📷 SCAN RECEIPT" onPress={() => void openCamera()} />
         )}
+        {extracting ? (
+          <Text style={[styles.ocrHint, { color: colors.textSecondary, marginTop: Spacing.two }]}>
+            Usually a few seconds — you can edit fields anytime.
+          </Text>
+        ) : null}
         <Text style={[styles.or, { color: colors.textSecondary }]}>OR</Text>
         <View style={styles.uploadRow}>
           <Pressable
@@ -416,34 +434,29 @@ export default function AddExpenseScreen() {
             Reading receipt with AI…
           </Text>
         ) : extractHint ? (
-          <Text style={[styles.ocrHint, { color: colors.textSecondary }]}>{extractHint}</Text>
+          <ExtractionNotice
+            message={extractHint}
+            showRetry={Boolean(receiptUri) && extractionNeedsRetry(extractHint)}
+            retrying={extracting}
+            onRetry={() => {
+              if (!receiptUri) return;
+              void applyExtraction(
+                receiptUri,
+                receiptMime ?? normalizeReceiptMime(null, receiptUri)
+              );
+            }}
+          />
         ) : null}
 
-        <FieldLabel>SELECT TYPE</FieldLabel>
-        <View style={styles.typeGrid}>
-          {EXPENSE_TYPES.map((option) => {
-            const selected = option.value === type;
-            return (
-              <Pressable
-                key={option.value}
-                onPress={() => setType(option.value)}
-                style={[
-                  styles.typeChip,
-                  {
-                    backgroundColor: selected
-                      ? colors.backgroundSelected
-                      : colors.backgroundElement,
-                    borderColor: selected ? Brand.primary : colors.backgroundSelected,
-                  },
-                ]}>
-                <Text style={styles.typeIcon}>{option.icon}</Text>
-                <Text style={[styles.typeLabel, { color: colors.text }]}>{option.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <ExpenseTypePicker
+          options={EXPENSE_TYPES}
+          value={type}
+          onChange={setType}
+          dimUnselected={extracting}
+          statusHint={extracting && !type ? 'Detecting type…' : null}
+        />
 
-        {isTransportType(type) ? (
+        {type && isTransportType(type) ? (
           <View style={styles.detailBlock}>
             <Text style={[styles.detailHeading, { color: colors.text }]}>Travel details</Text>
             <FieldLabel>From</FieldLabel>

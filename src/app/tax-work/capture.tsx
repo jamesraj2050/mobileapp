@@ -19,6 +19,8 @@ import {
 
 import { BrandStrip } from '@/components/brand-strip';
 import { CurrencyPicker } from '@/components/currency-picker';
+import { ExpenseTypePicker } from '@/components/expense-type-picker';
+import { ExtractionNotice } from '@/components/extraction-notice';
 import { FieldInput, FieldLabel, PrimaryButton, Screen } from '@/components/ui-kit';
 import { isTransportType, TAX_WORK_EXPENSE_TYPES } from '@/constants/expense-types';
 import { Brand, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -30,7 +32,11 @@ import {
   isPdfMimeOrUri,
   normalizeReceiptMime,
 } from '@/services/api';
-import { buildExtractionHint } from '@/utils/extraction-hint';
+import {
+  buildExtractionHint,
+  extractionNeedsRetry,
+  toFriendlyExtractHint,
+} from '@/utils/extraction-hint';
 import type { ExpenseType, TaxWorkOtherType } from '@/types/expense';
 import { deviceCurrency } from '@/utils/currency';
 import { formatPlaceName, parseDateInput, todayIso } from '@/utils/format';
@@ -82,7 +88,8 @@ export default function CaptureTaxWorkReceiptScreen() {
 
   const applyExtraction = async (uri: string, mimeType: string, expenseId: string) => {
     setExtracting(true);
-    setExtractHint(null);
+    setExtractHint('Reading receipt… this usually takes a few seconds.');
+    setType(null);
     try {
       const extraction = await extractReceiptFields({ localUri: uri, mimeType });
       const filled: string[] = [];
@@ -138,17 +145,19 @@ export default function CaptureTaxWorkReceiptScreen() {
         ...(detectedFrom ? ['from'] : []),
         ...(detectedTo ? ['to'] : []),
       ];
-      setExtractHint(
-        buildExtractionHint(extraction, filledFields, {
-          combinedRoute: extraction.combinedRoute,
-          includeRouteFields: isTransportType(detectedType),
-        })
-      );
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'Could not read receipt';
-      setExtractHint(
-        `${message} — enter Type, From, To, Date and Amount manually so you can still save.`
-      );
+      let hint = buildExtractionHint(extraction, filledFields, {
+        combinedRoute: extraction.combinedRoute,
+        includeRouteFields: isTransportType(detectedType),
+      });
+      if (isPdfMimeOrUri(mimeType, uri)) {
+        hint +=
+          ' Cloud backup needs a photo of the page (PDFs stay on this device only).';
+      }
+      setExtractHint(hint);
+    } catch (error) {
+      // Keep every field the user already entered — never wipe the form.
+      // Never surface Blob / ArrayBuffer / other technical errors.
+      setExtractHint(toFriendlyExtractHint(error));
     } finally {
       setExtracting(false);
     }
@@ -181,9 +190,11 @@ export default function CaptureTaxWorkReceiptScreen() {
     setReceiptMime(normalized);
     setReceiptName(name);
     setDetectedAmount(null);
+    setType(null);
+    setExtractHint('Reading receipt… this usually takes a few seconds.');
     setAutoSaving(true);
     try {
-      const draftType = type ?? 'other';
+      const draftType = 'other';
       const draft = await addExpense({
         type: draftType,
         description: description.trim(),
@@ -345,28 +356,13 @@ export default function CaptureTaxWorkReceiptScreen() {
             onTaxWork={() => router.replace('/tax-work')}
             onSignOut={() => void handleSignOut()}
           />
-          <FieldLabel>SELECT TYPE</FieldLabel>
-          <View style={styles.typeGrid}>
-            {TAX_WORK_EXPENSE_TYPES.map((option) => {
-              const selected = type === option.value;
-              return (
-                <Pressable
-                  key={option.value}
-                  onPress={() => selectType(option.value)}
-                  style={[
-                    styles.typeChip,
-                    {
-                      borderColor: selected ? Brand.primary : colors.backgroundSelected,
-                      backgroundColor: selected ? Brand.primary : colors.backgroundElement,
-                    },
-                  ]}>
-                  <Text style={{ color: selected ? '#ffffff' : colors.text, fontWeight: '700' }}>
-                    {option.icon} {option.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <ExpenseTypePicker
+            options={TAX_WORK_EXPENSE_TYPES}
+            value={type}
+            onChange={selectType}
+            dimUnselected={extracting}
+            statusHint={extracting && !type ? 'Detecting type…' : null}
+          />
 
           {type === 'other' ? (
             <>
@@ -499,8 +495,20 @@ export default function CaptureTaxWorkReceiptScreen() {
               <Text style={styles.attached}>✓ Receipt attached</Text>
             </View>
           ) : null}
-          {extractHint ? (
-            <Text style={[styles.hint, { color: colors.textSecondary }]}>{extractHint}</Text>
+          {extractHint && !extracting ? (
+            <ExtractionNotice
+              message={extractHint}
+              showRetry={Boolean(receiptUri && draftId) && extractionNeedsRetry(extractHint)}
+              retrying={extracting}
+              onRetry={() => {
+                if (!receiptUri || !draftId) return;
+                void applyExtraction(
+                  receiptUri,
+                  receiptMime ?? normalizeReceiptMime(null, receiptUri),
+                  draftId
+                );
+              }}
+            />
           ) : null}
 
           <View style={styles.dateSection}>
