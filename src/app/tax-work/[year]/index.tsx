@@ -65,10 +65,16 @@ export default function TaxWorkYearScreen() {
     try {
       if (Platform.OS === 'web') {
         const payload = await fetchReceiptPayload(expense);
-        downloadBytesInBrowser(
+        const saved = await downloadBytesInBrowser(
           payload.bytes,
           `${taxWorkTypeLabel(expense).replace(/[^a-zA-Z0-9]+/g, '-')}-${expense.date}`,
           payload
+        );
+        showUserAlert(
+          'Receipt downloaded',
+          saved.sniffed.isPdf
+            ? `Saved as ${saved.fileName}. Open it with Preview or a PDF reader (not as a photo).`
+            : `Saved as ${saved.fileName}.`
         );
         return;
       }
@@ -83,10 +89,10 @@ export default function TaxWorkYearScreen() {
         await Linking.openURL(resolved.uri);
       }
     } catch (cause) {
-      showUserAlert(
-        'Could not download receipt',
-        cause instanceof Error ? cause.message : 'Receipt is not available yet.'
-      );
+      const message =
+        cause instanceof Error ? cause.message : 'Receipt is not available yet.';
+      if (message === 'Download cancelled') return;
+      showUserAlert('Could not download receipt', message);
     } finally {
       setDownloadingId(null);
     }

@@ -57,7 +57,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "check:rn-blob": "node scripts/check-rn-blob-safety.mjs"
+    "check:rn-blob": "node scripts/check-rn-blob-safety.mjs",
+    "check:receipt-sniff": "node scripts/check-receipt-sniff.mjs"
   },
   "private": true
 }
