@@ -332,6 +332,7 @@ type RemoteExpense = {
   type: string;
   date: string;
   amount: number;
+  currency?: string | null;
   description: string;
   details?: Expense['details'];
   receiptUri: string | null;
@@ -361,6 +362,7 @@ function mapRemoteExpense(expense: RemoteExpense): Expense {
     type: expense.type as Expense['type'],
     date: expense.date,
     amount: expense.amount,
+    currency: expense.currency ?? deviceCurrency(),
     description: expense.description ?? '',
     details: expense.details ?? {},
     receiptUri: expense.receiptUri,
@@ -492,6 +494,7 @@ export async function postSync(payload: {
     type: string;
     date: string;
     amount: number;
+    currency: string;
     description: string;
     details?: Expense['details'];
     receiptUri: string | null;
@@ -636,6 +639,8 @@ export async function uploadTaxWorkReceiptAuthenticated(input: {
 export type ReceiptExtraction = {
   type: 'flight' | 'car' | 'taxi' | 'bus' | 'train' | 'meal' | 'accommodation' | 'parking' | 'other' | null;
   amount: number | null;
+  /** ISO 4217 when the receipt clearly shows it; null if unknown. */
+  currency: string | null;
   date: string | null;
   from: string | null;
   to: string | null;
@@ -762,7 +767,11 @@ export async function extractReceiptFields(input: {
     );
   }
 
-  return payload.extraction;
+  return {
+    ...payload.extraction,
+    // Older Workers may omit currency — treat as unread.
+    currency: payload.extraction.currency ?? null,
+  };
 }
 
 export function isPdfMimeOrUri(mimeType?: string | null, uri?: string | null): boolean {

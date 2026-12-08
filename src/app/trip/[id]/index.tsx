@@ -24,9 +24,10 @@ import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { resolveReceiptViewUri } from '@/services/api';
-import { loadLocalTrips, receiptCounts, tripTotal } from '@/storage/local-store';
+import { loadLocalTrips, receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
 import type { Expense, Trip } from '@/types/expense';
-import { formatDateShort, formatMoney, syncGlyph } from '@/utils/format';
+import { formatCurrency } from '@/utils/currency';
+import { formatDateShort, syncGlyph } from '@/utils/format';
 
 export default function TripExpensesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -99,7 +100,7 @@ export default function TripExpensesScreen() {
     );
   }
 
-  const total = tripTotal(trip);
+  const totals = tripTotalsByCurrency(trip);
   const counts = receiptCounts(trip);
   const title = trip.name || `${trip.from} → ${trip.to}`;
 
@@ -250,7 +251,15 @@ export default function TripExpensesScreen() {
             onAction={() => router.push(`/trip/${trip.id}/review`)}
           />
         <Text style={[styles.totalLabel, { color: colors.textSecondary }]}>TOTAL</Text>
-        <Text style={[styles.total, { color: colors.text }]}>{formatMoney(total)}</Text>
+        {totals.length === 0 ? (
+          <Text style={[styles.total, { color: colors.text }]}>{formatCurrency(0, 'USD')}</Text>
+        ) : (
+          totals.map(([currency, amount]) => (
+            <Text key={currency} style={[styles.total, { color: colors.text }]}>
+              {formatCurrency(amount, currency)}
+            </Text>
+          ))
+        )}
 
         <Text style={[styles.summary, { color: colors.textSecondary }]}>
           {counts.expenses} {counts.expenses === 1 ? 'expense' : 'expenses'}
@@ -286,7 +295,7 @@ export default function TripExpensesScreen() {
                   accessibilityRole={trip.status === 'active' ? 'button' : undefined}
                   accessibilityLabel={
                     trip.status === 'active'
-                      ? `Delete ${meta.label} expense ${formatMoney(expense.amount)}`
+                      ? `Delete ${meta.label} expense ${formatCurrency(expense.amount, expense.currency)}`
                       : undefined
                   }
                   style={({ pressed }) => [
@@ -320,7 +329,9 @@ export default function TripExpensesScreen() {
                     ) : null}
                   </View>
                   <Text style={[styles.amount, { color: colors.text }]}>
-                    {deletingExpenseId === expense.id ? '…' : formatMoney(expense.amount)}
+                    {deletingExpenseId === expense.id
+                      ? '…'
+                      : formatCurrency(expense.amount, expense.currency)}
                   </Text>
                 </Pressable>
                 {receiptAvailable ? (

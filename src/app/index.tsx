@@ -22,9 +22,10 @@ import { Brand, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
-import { receiptCounts, tripTotal } from '@/storage/local-store';
+import { receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
 import type { Trip } from '@/types/expense';
-import { formatDate, formatMoney, syncGlyph } from '@/utils/format';
+import { formatCurrency } from '@/utils/currency';
+import { formatDate, syncGlyph } from '@/utils/format';
 
 const TRIPS_COLUMN = Math.min(560, MaxContentWidth);
 
@@ -202,7 +203,7 @@ function TripRow({
   deleting: boolean;
 }) {
   const colors = useTheme();
-  const total = tripTotal(trip);
+  const totals = tripTotalsByCurrency(trip);
   const { expenses } = receiptCounts(trip);
 
   return (
@@ -237,7 +238,15 @@ function TripRow({
           {'  ·  '}
           {expenses} {expenses === 1 ? 'expense' : 'expenses'}
         </Text>
-        <Text style={[styles.total, { color: colors.text }]}>{formatMoney(total)}</Text>
+        {totals.length === 0 ? (
+          <Text style={[styles.total, { color: colors.text }]}>{formatCurrency(0, 'USD')}</Text>
+        ) : (
+          totals.map(([currency, amount]) => (
+            <Text key={currency} style={[styles.total, { color: colors.text }]}>
+              {formatCurrency(amount, currency)}
+            </Text>
+          ))
+        )}
       </Pressable>
       <Pressable
         onPress={onDelete}

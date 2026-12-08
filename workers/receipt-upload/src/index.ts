@@ -44,6 +44,8 @@ import {
 } from './gemini';
 import {
   deleteUserAccount,
+  loadUserById,
+  normalizeCurrencyCode,
   seedProfileIfEmpty,
   serializeUser,
   updateUserProfile,
@@ -156,6 +158,10 @@ function mapExpense(row: Record<string, SqlValue>) {
     type: String(row.type),
     date: String(row.date),
     amount: Number(row.amount),
+    currency:
+      row.currency == null || String(row.currency).trim() === ''
+        ? 'USD'
+        : String(row.currency).toUpperCase(),
     description: String(row.description ?? ''),
     details,
     receiptUri: row.receipt_uri == null ? null : String(row.receipt_uri),
@@ -301,6 +307,8 @@ type SyncExpenseInput = {
   type: string;
   date: string;
   amount: number;
+  /** ISO 4217; optional for backward-compatible older clients. */
+  currency?: string | null;
   description?: string;
   details?: Record<string, unknown>;
   receiptUri?: string | null;
@@ -584,16 +592,33 @@ async function upsertTrip(env: Env, userId: string, trip: SyncTripInput): Promis
   );
 }
 
+async function resolveExpenseCurrency(
+  env: Env,
+  userId: string,
+  currency?: string | null
+): Promise<string> {
+  const fromPayload = normalizeCurrencyCode(currency);
+  if (fromPayload) return fromPayload;
+  const user = await loadUserById(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN, userId);
+  return (
+    normalizeCurrencyCode(user?.defaultCurrency) ??
+    normalizeCurrencyCode(null, 'USD') ??
+    'USD'
+  );
+}
+
 async function upsertExpense(env: Env, userId: string, expense: SyncExpenseInput): Promise<void> {
   const trip = await getOwnedTrip(env, userId, expense.tripId);
   if (!trip) {
     throw new AuthError(404, 'Trip not found');
   }
 
+  const currency = await resolveExpenseCurrency(env, userId, expense.currency);
+
   const existing = await execute(
     env.TURSO_DATABASE_URL,
     env.TURSO_AUTH_TOKEN,
-    `SELECT id, user_id FROM expenses WHERE id = ? LIMIT 1`,
+    `SELECT id, user_id, currency FROM expenses WHERE id = ? LIMIT 1`,
     [expense.id]
   );
 
@@ -601,11 +626,16 @@ async function upsertExpense(env: Env, userId: string, expense: SyncExpenseInput
     if (String(existing.rows[0].user_id) !== userId) {
       throw new AuthError(403, 'Forbidden');
     }
+    // Keep existing currency when older clients omit the field.
+    const nextCurrency =
+      expense.currency === undefined
+        ? String(existing.rows[0].currency ?? '') || currency
+        : currency;
     await execute(
       env.TURSO_DATABASE_URL,
       env.TURSO_AUTH_TOKEN,
       `UPDATE expenses
-       SET trip_id = ?, type = ?, date = ?, amount = ?, description = ?,
+       SET trip_id = ?, type = ?, date = ?, amount = ?, currency = ?, description = ?,
            receipt_uri = ?, receipt_key = ?, receipt_status = ?,
            receipt_detected_amount = ?, details_json = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`,
@@ -614,6 +644,7 @@ async function upsertExpense(env: Env, userId: string, expense: SyncExpenseInput
         expense.type,
         expense.date,
         expense.amount,
+        nextCurrency,
         expense.description ?? '',
         expense.receiptUri ?? null,
         expense.receiptKey ?? null,
@@ -632,15 +663,16 @@ async function upsertExpense(env: Env, userId: string, expense: SyncExpenseInput
     env.TURSO_DATABASE_URL,
     env.TURSO_AUTH_TOKEN,
     `INSERT INTO expenses
-     (id, trip_id, type, date, amount, description, receipt_uri, receipt_status,
+     (id, trip_id, type, date, amount, currency, description, receipt_uri, receipt_status,
       created_at, user_id, updated_at, receipt_key, receipt_detected_amount, details_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       expense.id,
       expense.tripId,
       expense.type,
       expense.date,
       expense.amount,
+      currency,
       expense.description ?? '',
       expense.receiptUri ?? null,
       expense.receiptStatus,
@@ -1073,6 +1105,7 @@ export default {
           type: body.type,
           date: body.date,
           amount: Number(body.amount),
+          currency: body.currency,
           description: body.description,
           details: body.details,
           receiptUri: body.receiptUri,
@@ -1101,6 +1134,12 @@ export default {
             type: body.type ?? String(existing.type),
             date: body.date ?? String(existing.date),
             amount: body.amount == null ? Number(existing.amount) : Number(body.amount),
+            currency:
+              body.currency === undefined
+                ? existing.currency == null
+                  ? undefined
+                  : String(existing.currency)
+                : body.currency,
             description:
               body.description ?? (existing.description == null ? '' : String(existing.description)),
             details:

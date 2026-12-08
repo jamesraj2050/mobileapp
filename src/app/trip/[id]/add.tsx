@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 
 import { BrandStrip } from '@/components/brand-strip';
+import { CurrencyPicker } from '@/components/currency-picker';
 import { ExpenseTypePicker } from '@/components/expense-type-picker';
 import { ExtractionNotice } from '@/components/extraction-notice';
 import {
@@ -33,10 +34,17 @@ import {
   isTransportType,
 } from '@/constants/expense-types';
 import { Spacing, Brand, MaxContentWidth } from '@/constants/theme';
+import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { extractReceiptFields, isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
 import type { ExpenseDetails, ExpenseType, MealPeriod } from '@/types/expense';
+import {
+  currencySymbol,
+  deviceCurrency,
+  formatCurrency,
+  resolveExpenseCurrency,
+} from '@/utils/currency';
 import {
   buildExtractionHint,
   extractionNeedsRetry,
@@ -54,17 +62,20 @@ export default function AddExpenseScreen() {
   const params = useLocalSearchParams<{ id: string }>();
   const id = paramString(params.id);
 
+  const { session } = useAuth();
   const { getTrip, addExpense } = useTrips();
   const trip = getTrip(id);
   const router = useRouter();
   const colors = useTheme();
   const { width } = useWindowDimensions();
   const columnWidth = Math.min(Math.min(560, MaxContentWidth), width - Spacing.four * 2);
+  const profileCurrency = session?.user?.defaultCurrency ?? deviceCurrency();
 
   /** null while AI is reading so Meal is never shown as a false default. */
   const [type, setType] = useState<ExpenseType | null>(null);
   const [date, setDate] = useState(todayIso());
   const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState(() => resolveExpenseCurrency(null, profileCurrency));
   const [notes, setNotes] = useState('');
   const [fromLocation, setFromLocation] = useState('');
   const [toLocation, setToLocation] = useState('');
@@ -190,6 +201,9 @@ export default function AddExpenseScreen() {
         setDetectedAmount(extraction.amount);
         setAmount(extraction.amount.toFixed(2));
         filled.push('amount');
+        const nextCurrency = resolveExpenseCurrency(extraction.currency, profileCurrency);
+        setCurrency(nextCurrency);
+        if (extraction.currency) filled.push('currency');
       }
 
       let hint = buildExtractionHint(extraction, filled, {
@@ -314,6 +328,7 @@ export default function AddExpenseScreen() {
         type,
         date,
         amount: Math.round(parsed * 100) / 100,
+        currency,
         description: summary,
         details,
         receiptUri,
@@ -557,15 +572,22 @@ export default function AddExpenseScreen() {
         <FieldInput value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" />
 
         <FieldLabel>Amount</FieldLabel>
-        <FieldInput
-          value={amount}
-          onChangeText={setAmount}
-          placeholder="$ 0.00"
-          keyboardType="decimal-pad"
-        />
+        <View style={styles.amountRow}>
+          <View style={styles.currencyField}>
+            <CurrencyPicker value={currency} onChange={setCurrency} />
+          </View>
+          <View style={styles.amountField}>
+            <FieldInput
+              value={amount}
+              onChangeText={setAmount}
+              placeholder={`${currencySymbol(currency)}0.00`}
+              keyboardType="decimal-pad"
+            />
+          </View>
+        </View>
         {detectedAmount != null ? (
           <Text style={[styles.ocrHint, { color: colors.textSecondary }]}>
-            Suggested from receipt: ${detectedAmount.toFixed(2)} — edit if needed
+            Suggested from receipt: {formatCurrency(detectedAmount, currency)} — edit if needed
           </Text>
         ) : null}
 
@@ -716,5 +738,16 @@ const styles = StyleSheet.create({
   },
   spacer: {
     height: Spacing.three,
+  },
+  amountRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    alignItems: 'flex-start',
+  },
+  currencyField: {
+    width: 110,
+  },
+  amountField: {
+    flex: 1,
   },
 });

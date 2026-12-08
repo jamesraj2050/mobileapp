@@ -19,12 +19,13 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
-import { receiptCounts, tripTotal } from '@/storage/local-store';
+import { receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
 import {
   buildExpenseStatementHtml,
   expenseStatementFileName,
 } from '@/utils/expense-statement';
-import { formatDateRange, formatMoney } from '@/utils/format';
+import { formatCurrency } from '@/utils/currency';
+import { formatDateRange } from '@/utils/format';
 import { printHtmlAsPdfOnWeb } from '@/utils/report-web';
 
 export default function ReviewTripScreen() {
@@ -50,7 +51,7 @@ export default function ReviewTripScreen() {
     );
   }
 
-  const total = tripTotal(trip);
+  const totals = tripTotalsByCurrency(trip);
   const counts = receiptCounts(trip);
 
   const statementHtml = () => buildExpenseStatementHtml(trip);
@@ -158,7 +159,15 @@ export default function ReviewTripScreen() {
           <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
             Total expenses
           </Text>
-          <Text style={[styles.total, { color: colors.text }]}>{formatMoney(total)}</Text>
+          {totals.length === 0 ? (
+            <Text style={[styles.total, { color: colors.text }]}>{formatCurrency(0, 'USD')}</Text>
+          ) : (
+            totals.map(([currency, amount]) => (
+              <Text key={currency} style={[styles.total, { color: colors.text }]}>
+                {formatCurrency(amount, currency)}
+              </Text>
+            ))
+          )}
 
           <View style={styles.stats}>
             <Stat label="Expenses" value={String(counts.expenses)} />

@@ -132,7 +132,20 @@ export default function CaptureTaxWorkReceiptScreen() {
         setDetectedAmount(extraction.amount);
         setAmount(extraction.amount.toFixed(2));
         filled.push('amount');
+        const nextCurrency = normalizeCurrency(
+          extraction.currency,
+          session?.user.defaultCurrency ?? deviceCurrency()
+        );
+        setCurrency(nextCurrency);
+        if (extraction.currency) filled.push('currency');
       }
+      const nextCurrency =
+        extraction.amount != null
+          ? normalizeCurrency(
+              extraction.currency,
+              session?.user.defaultCurrency ?? deviceCurrency()
+            )
+          : currency;
       await updateExpense(expenseId, {
         type: detectedType,
         description: nextDescription.trim(),
@@ -140,6 +153,7 @@ export default function CaptureTaxWorkReceiptScreen() {
         otherDescription: detectedType === 'other' ? otherDescription : '',
         date: extraction.date ?? date,
         amount: extraction.amount ?? 0,
+        currency: nextCurrency,
         receiptDetectedAmount: extraction.amount,
       });
       const filledFields = [

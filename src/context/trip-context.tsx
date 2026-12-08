@@ -25,6 +25,7 @@ import {
   updateLocalTripStatus,
 } from '@/storage/local-store';
 import type { Expense, ExpenseType, Trip } from '@/types/expense';
+import { normalizeCurrency } from '@/utils/currency';
 import { createId, formatPlaceName, todayIso } from '@/utils/format';
 
 type TripContextValue = {
@@ -63,6 +64,7 @@ type TripContextValue = {
     tripId: string;
     localUri: string;
     amount: number;
+    currency: string;
     detectedAmount: number | null;
     type?: ExpenseType;
     description?: string;
@@ -84,13 +86,15 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const loadedUserId = useRef<string | null>(null);
 
+  const profileCurrency = session?.user?.defaultCurrency ?? null;
+
   const syncNow = useCallback(async () => {
     if (!userId) return;
     setSyncing(true);
     try {
       await runBackgroundSync(userId);
       // Always re-read disk so concurrent createTrip writes are not wiped from UI
-      const latest = await loadLocalTrips(userId);
+      const latest = await loadLocalTrips(userId, profileCurrency);
       if (loadedUserId.current === userId) {
         setTrips(latest);
         setError(null);
@@ -102,7 +106,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
     } finally {
       setSyncing(false);
     }
-  }, [userId]);
+  }, [userId, profileCurrency]);
 
   // Load (or clear) trips whenever the signed-in user changes.
   useEffect(() => {
@@ -125,7 +129,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
 
       await setActiveLocalUserId(userId);
       try {
-        const local = await loadLocalTrips(userId);
+        const local = await loadLocalTrips(userId, profileCurrency);
         if (!cancelled) {
           loadedUserId.current = userId;
           setTrips(local);
@@ -147,7 +151,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, profileCurrency]);
 
   // Background sync for the active user only
   useEffect(() => {
@@ -236,6 +240,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
         type: expenseInput.type,
         date: expenseInput.date,
         amount: expenseInput.amount,
+        currency: normalizeCurrency(expenseInput.currency, profileCurrency),
         description: expenseInput.description,
         details: expenseInput.details ?? {},
         receiptUri: expenseInput.receiptUri,
@@ -257,7 +262,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       void syncNow();
       return expense;
     },
-    [userId, syncNow]
+    [userId, syncNow, profileCurrency]
   );
 
   const saveReceiptExpense = useCallback(
@@ -265,6 +270,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       tripId: string;
       localUri: string;
       amount: number;
+      currency: string;
       detectedAmount: number | null;
       type?: ExpenseType;
       description?: string;
@@ -280,6 +286,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
         type: input.type ?? 'other',
         date: todayIso(),
         amount: input.amount,
+        currency: normalizeCurrency(input.currency, profileCurrency),
         description: input.description ?? '',
         details: {},
         receiptUri: localPath,
@@ -297,7 +304,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       void syncNow();
       return expense;
     },
-    [userId, syncNow]
+    [userId, syncNow, profileCurrency]
   );
 
   const deleteExpense = useCallback(
@@ -361,7 +368,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
     }
     setReady(false);
     try {
-      const local = await loadLocalTrips(userId);
+      const local = await loadLocalTrips(userId, profileCurrency);
       setTrips(local);
       await syncNow();
       setError(null);
@@ -370,7 +377,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
     } finally {
       setReady(true);
     }
-  }, [userId, syncNow]);
+  }, [userId, syncNow, profileCurrency]);
 
   const value = useMemo(
     () => ({

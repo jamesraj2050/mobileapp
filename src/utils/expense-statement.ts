@@ -1,7 +1,9 @@
 import { expenseTypeMeta } from '@/constants/expense-types';
 import type { Trip } from '@/types/expense';
+import { formatCurrency } from '@/utils/currency';
 import { expenseRouteLabel } from '@/utils/expense-route';
-import { formatDate, formatMoney } from '@/utils/format';
+import { formatDate } from '@/utils/format';
+import { tripTotalsByCurrency } from '@/storage/local-store';
 
 function escapeHtml(value: string): string {
   return value
@@ -21,7 +23,7 @@ export function expenseStatementFileName(trip: Trip): string {
 
 export function buildExpenseStatementHtml(trip: Trip): string {
   const expenses = [...trip.expenses].sort((a, b) => a.date.localeCompare(b.date));
-  const total = expenses.reduce((sum, expense) => sum + expense.amount, 0);
+  const totals = tripTotalsByCurrency(trip);
   const rows =
     expenses.length > 0
       ? expenses
@@ -34,12 +36,31 @@ export function buildExpenseStatementHtml(trip: Trip): string {
                 <td>${escapeHtml(formatDate(expense.date))}</td>
                 <td>${escapeHtml(type)}</td>
                 <td class="route">${route ? escapeHtml(route) : '—'}</td>
-                <td class="amount">${escapeHtml(formatMoney(expense.amount))}</td>
+                <td class="amount">${escapeHtml(formatCurrency(expense.amount, expense.currency))}</td>
                 <td class="receipt">${expense.receiptStatus === 'attached' ? 'Yes' : 'No'}</td>
               </tr>`;
           })
           .join('')
       : '<tr><td colspan="6" class="empty">No expenses recorded</td></tr>';
+
+  const totalRows =
+    totals.length > 0
+      ? totals
+          .map(
+            ([currency, amount], index) => `
+              <tr>
+                <td colspan="4" class="total-label">${index === 0 ? 'Total' : ''}</td>
+                <td class="amount total-amount">${escapeHtml(formatCurrency(amount, currency))}</td>
+                <td></td>
+              </tr>`
+          )
+          .join('')
+      : `
+              <tr>
+                <td colspan="4" class="total-label">Total</td>
+                <td class="amount total-amount">${escapeHtml(formatCurrency(0, 'USD'))}</td>
+                <td></td>
+              </tr>`;
 
   return `<!doctype html>
 <html>
@@ -61,7 +82,7 @@ export function buildExpenseStatementHtml(trip: Trip): string {
       .report th:nth-child(2), .report td:nth-child(2) { width: 88px; }
       .report th:nth-child(3), .report td:nth-child(3) { width: 110px; }
       .report th:nth-child(4), .report td:nth-child(4) { width: 160px; }
-      .report th:nth-child(5), .report td:nth-child(5) { width: 90px; }
+      .report th:nth-child(5), .report td:nth-child(5) { width: 120px; }
       .report th:nth-child(6), .report td:nth-child(6) { width: 88px; }
       .serial, .receipt { text-align: center; }
       .route { font-size: 10px; }
@@ -94,13 +115,7 @@ export function buildExpenseStatementHtml(trip: Trip): string {
         </tr>
       </thead>
       <tbody>${rows}</tbody>
-      <tfoot>
-        <tr>
-          <td colspan="4" class="total-label">Total</td>
-          <td class="amount total-amount">${escapeHtml(formatMoney(total))}</td>
-          <td></td>
-        </tr>
-      </tfoot>
+      <tfoot>${totalRows}</tfoot>
     </table>
   </body>
 </html>`;

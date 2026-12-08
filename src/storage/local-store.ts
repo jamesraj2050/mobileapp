@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 
 import type { Expense, SyncStatus, Trip } from '@/types/expense';
+import { deviceCurrency, normalizeCurrency } from '@/utils/currency';
 
 const LEGACY_TRIPS_KEY = 'local_trips_v1';
 const ACTIVE_USER_KEY = 'local_active_user_v1';
@@ -14,12 +15,16 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function normalizeExpense(raw: Partial<Expense> & { id: string }): Expense {
+function normalizeExpense(
+  raw: Partial<Expense> & { id: string },
+  fallbackCurrency?: string | null
+): Expense {
   return {
     id: raw.id,
     type: (raw.type as Expense['type']) ?? 'other',
     date: raw.date ?? nowIso().slice(0, 10),
     amount: Number(raw.amount ?? 0),
+    currency: normalizeCurrency(raw.currency, fallbackCurrency ?? deviceCurrency()),
     description: raw.description ?? '',
     details: raw.details ?? {},
     receiptUri: raw.receiptUri ?? null,
@@ -34,7 +39,10 @@ function normalizeExpense(raw: Partial<Expense> & { id: string }): Expense {
   };
 }
 
-function normalizeTrip(raw: Partial<Trip> & { id: string }): Trip {
+function normalizeTrip(
+  raw: Partial<Trip> & { id: string },
+  fallbackCurrency?: string | null
+): Trip {
   return {
     id: raw.id,
     from: raw.from ?? '',
@@ -43,7 +51,7 @@ function normalizeTrip(raw: Partial<Trip> & { id: string }): Trip {
     endDate: raw.endDate ?? '',
     name: raw.name ?? '',
     status: (raw.status as Trip['status']) ?? 'active',
-    expenses: (raw.expenses ?? []).map((e) => normalizeExpense(e)),
+    expenses: (raw.expenses ?? []).map((e) => normalizeExpense(e, fallbackCurrency)),
     syncStatus: (raw.syncStatus as SyncStatus) ?? 'pending',
     createdAt: raw.createdAt ?? nowIso(),
     updatedAt: raw.updatedAt ?? raw.createdAt ?? nowIso(),
@@ -67,13 +75,24 @@ export async function setActiveLocalUserId(userId: string | null): Promise<void>
   await AsyncStorage.setItem(ACTIVE_USER_KEY, userId);
 }
 
-export async function loadLocalTrips(userId: string): Promise<Trip[]> {
+export async function loadLocalTrips(
+  userId: string,
+  fallbackCurrency?: string | null
+): Promise<Trip[]> {
   if (!userId) return [];
   const raw = await AsyncStorage.getItem(tripsKey(userId));
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw) as Trip[];
-    return parsed.map((trip) => normalizeTrip(trip));
+    const trips = parsed.map((trip) => normalizeTrip(trip, fallbackCurrency));
+    // Persist backfill so existing expenses keep a stable currency after first load.
+    const needsSave = parsed.some((trip) =>
+      (trip.expenses ?? []).some((expense) => !expense.currency)
+    );
+    if (needsSave) {
+      await AsyncStorage.setItem(tripsKey(userId), JSON.stringify(trips));
+    }
+    return trips;
   } catch {
     return [];
   }
@@ -244,8 +263,18 @@ export async function persistReceiptLocally(
   return dest;
 }
 
+/** @deprecated Prefer tripTotalsByCurrency — mixed currencies must not sum. */
 export function tripTotal(trip: Trip): number {
   return trip.expenses.reduce((sum, e) => sum + e.amount, 0);
+}
+
+export function tripTotalsByCurrency(trip: Trip): [string, number][] {
+  const grouped = new Map<string, number>();
+  for (const expense of trip.expenses) {
+    const code = normalizeCurrency(expense.currency);
+    grouped.set(code, (grouped.get(code) ?? 0) + expense.amount);
+  }
+  return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b));
 }
 
 export function receiptCounts(trip: Trip): {

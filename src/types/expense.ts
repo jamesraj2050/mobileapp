@@ -35,6 +35,8 @@ export type Expense = {
   type: ExpenseType;
   date: string; // ISO date YYYY-MM-DD
   amount: number;
+  /** ISO 4217 code for this expense amount. */
+  currency: string;
   description: string;
   details: ExpenseDetails;
   receiptUri: string | null;
@@ -53,7 +55,6 @@ export type TaxWorkOtherType = 'house_rent' | 'custom';
 
 export type TaxWorkExpense = Expense & {
   expenseCategory: 'tax_work';
-  currency: string;
   otherType: TaxWorkOtherType | null;
   otherDescription: string;
   retentionPolicy: 'tax_work_3_year_minimum';

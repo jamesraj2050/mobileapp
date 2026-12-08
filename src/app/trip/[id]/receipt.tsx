@@ -3,12 +3,21 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { CurrencyPicker } from '@/components/currency-picker';
 import { ExtractionNotice } from '@/components/extraction-notice';
 import { FieldInput, FieldLabel, PrimaryButton, Screen } from '@/components/ui-kit';
 import { Spacing } from '@/constants/theme';
+import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { extractReceiptFields, isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
+import {
+  currencySymbol,
+  deviceCurrency,
+  formatCurrency,
+  resolveExpenseCurrency,
+  type CurrencyCode,
+} from '@/utils/currency';
 import { extractionNeedsRetry, toFriendlyExtractHint } from '@/utils/extraction-hint';
 
 function paramString(value: string | string[] | undefined): string {
@@ -30,10 +39,15 @@ export default function ReceiptConfirmScreen() {
   const fileName = paramString(params.name) || 'receipt';
   const router = useRouter();
   const colors = useTheme();
+  const { session } = useAuth();
   const { saveReceiptExpense } = useTrips();
+  const profileCurrency = session?.user?.defaultCurrency ?? deviceCurrency();
 
   const isPdf = isPdfMimeOrUri(mimeType, uri);
   const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState<CurrencyCode>(() =>
+    resolveExpenseCurrency(null, profileCurrency)
+  );
   const [detectedAmount, setDetectedAmount] = useState<number | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [extractHint, setExtractHint] = useState<string | null>(null);
@@ -60,15 +74,18 @@ export default function ReceiptConfirmScreen() {
         });
         if (cancelled || generation !== extractGeneration.current) return;
         if (extraction.amount != null) {
+          const nextCurrency = resolveExpenseCurrency(extraction.currency, profileCurrency);
           setDetectedAmount(extraction.amount);
           setAmount(extraction.amount.toFixed(2));
-          let hint = `Suggested $${extraction.amount.toFixed(2)} — edit if needed.`;
+          setCurrency(nextCurrency);
+          let hint = `Suggested ${formatCurrency(extraction.amount, nextCurrency)} — edit if needed.`;
           if (isPdf) {
             hint +=
               ' Cloud backup needs a photo of the page (PDFs stay on this device only).';
           }
           setExtractHint(hint);
         } else {
+          setCurrency(resolveExpenseCurrency(null, profileCurrency));
           setExtractHint(
             "We couldn't read this receipt automatically. Please fill in the details."
           );
@@ -88,7 +105,7 @@ export default function ReceiptConfirmScreen() {
     return () => {
       cancelled = true;
     };
-  }, [uri, mimeType, isPdf, retryToken]);
+  }, [uri, mimeType, isPdf, retryToken, profileCurrency]);
 
   const onSave = async () => {
     if (!uri) {
@@ -108,6 +125,7 @@ export default function ReceiptConfirmScreen() {
         tripId: id,
         localUri: uri,
         amount: Math.round(parsed * 100) / 100,
+        currency,
         detectedAmount,
       });
       router.replace(`/trip/${id}`);
@@ -123,14 +141,21 @@ export default function ReceiptConfirmScreen() {
       <Stack.Screen options={{ title: 'Receipt captured ✓' }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <FieldLabel>Amount</FieldLabel>
-        <FieldInput
-          value={amount ? (amount.startsWith('$') ? amount : `$ ${amount}`) : ''}
-          onChangeText={(text) => setAmount(text.replace(/^\$\s?/, ''))}
-          placeholder={extracting ? 'Detecting… or type amount' : 'Enter amount'}
-          keyboardType="decimal-pad"
-          style={styles.amountInput}
-          editable
-        />
+        <View style={styles.amountRow}>
+          <View style={styles.currencyField}>
+            <CurrencyPicker value={currency} onChange={setCurrency} />
+          </View>
+          <View style={styles.amountField}>
+            <FieldInput
+              value={amount}
+              onChangeText={setAmount}
+              placeholder={extracting ? 'Detecting…' : `${currencySymbol(currency)}0.00`}
+              keyboardType="decimal-pad"
+              style={styles.amountInput}
+              editable
+            />
+          </View>
+        </View>
         {extracting ? (
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
             Reading receipt with AI…
@@ -184,6 +209,17 @@ const styles = StyleSheet.create({
     padding: Spacing.four,
     paddingBottom: Spacing.six,
   },
+  amountRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    alignItems: 'flex-start',
+  },
+  currencyField: {
+    width: 110,
+  },
+  amountField: {
+    flex: 1,
+  },
   amountInput: {
     fontSize: 28,
     fontWeight: '700',
@@ -198,40 +234,35 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: Spacing.three,
     marginBottom: Spacing.four,
-    overflow: 'hidden',
   },
   previewLabel: {
     fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 0.4,
     marginBottom: Spacing.two,
-    textTransform: 'uppercase',
   },
   preview: {
     width: '100%',
-    height: 280,
+    height: 220,
     borderRadius: 8,
   },
   pdfBox: {
-    minHeight: 160,
-    justifyContent: 'center',
+    minHeight: 120,
     alignItems: 'center',
+    justifyContent: 'center',
     gap: Spacing.two,
-    paddingVertical: Spacing.four,
   },
   pdfIcon: {
     fontSize: 28,
     fontWeight: '800',
-    letterSpacing: 1,
   },
   pdfName: {
-    fontSize: 15,
+    fontSize: 13,
     textAlign: 'center',
     paddingHorizontal: Spacing.three,
   },
   footer: {
     marginTop: Spacing.three,
-    textAlign: 'center',
     fontSize: 13,
+    textAlign: 'center',
   },
 });
