@@ -28,6 +28,7 @@ import { loadLocalTrips, receiptCounts, tripTotalsByCurrency } from '@/storage/l
 import type { Expense, Trip } from '@/types/expense';
 import { formatCurrency } from '@/utils/currency';
 import { formatDateShort, syncGlyph } from '@/utils/format';
+import { isTripLocked } from '@/utils/trip-lock';
 
 export default function TripExpensesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -102,6 +103,7 @@ export default function TripExpensesScreen() {
 
   const totals = tripTotalsByCurrency(trip);
   const counts = receiptCounts(trip);
+  const locked = isTripLocked(trip);
   const title = trip.name || `${trip.from} → ${trip.to}`;
 
   const hasReceipt = (expense: Expense) =>
@@ -265,10 +267,10 @@ export default function TripExpensesScreen() {
           {counts.expenses} {counts.expenses === 1 ? 'expense' : 'expenses'}
           {'  ·  '}
           {counts.receipts} {counts.receipts === 1 ? 'receipt' : 'receipts'}
-          {trip.status === 'finished' ? '  ·  CLOSED' : ''}
+          {locked ? '  ·  LOCKED' : ''}
         </Text>
 
-        {trip.status === 'active' && (
+        {!locked && (
           <View style={styles.addWrap}>
             <PrimaryButton
               label="+ ADD EXPENSE"
@@ -291,16 +293,16 @@ export default function TripExpensesScreen() {
               <View key={expense.id} style={styles.expenseRow}>
                 <Pressable
                   onPress={() => confirmDeleteExpense(expense)}
-                  disabled={trip.status !== 'active' || deletingExpenseId === expense.id}
-                  accessibilityRole={trip.status === 'active' ? 'button' : undefined}
+                  disabled={locked || deletingExpenseId === expense.id}
+                  accessibilityRole={!locked ? 'button' : undefined}
                   accessibilityLabel={
-                    trip.status === 'active'
+                    !locked
                       ? `Delete ${meta.label} expense ${formatCurrency(expense.amount, expense.currency)}`
                       : undefined
                   }
                   style={({ pressed }) => [
                     styles.expenseMain,
-                    pressed && trip.status === 'active' && styles.expenseMainPressed,
+                    pressed && !locked && styles.expenseMainPressed,
                   ]}>
                   <View style={styles.dateCol}>
                     <Text style={[styles.dateText, { color: colors.textSecondary }]}>

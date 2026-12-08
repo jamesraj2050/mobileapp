@@ -70,7 +70,10 @@ type TripContextValue = {
     description?: string;
   }) => Promise<Expense | null>;
   deleteTrip: (tripId: string) => Promise<void>;
-  finishTrip: (tripId: string) => Promise<void>;
+  /** Locks the trip (stored as status `finished` for older app compatibility). */
+  lockTrip: (tripId: string) => Promise<void>;
+  /** Unlocks a locked/finished trip so expenses can be edited again. */
+  unlockTrip: (tripId: string) => Promise<void>;
   refresh: () => Promise<void>;
   syncNow: () => Promise<void>;
 };
@@ -327,12 +330,25 @@ export function TripProvider({ children }: { children: ReactNode }) {
     [userId, syncNow]
   );
 
-  const finishTrip = useCallback(
+  const lockTrip = useCallback(
     async (tripId: string) => {
       if (!userId) {
         throw new Error('Sign in required');
       }
+      // Persist as `finished` so v22/v23 clients keep recognising a closed trip.
       const next = await updateLocalTripStatus(userId, tripId, 'finished');
+      setTrips(next);
+      void syncNow();
+    },
+    [userId, syncNow]
+  );
+
+  const unlockTrip = useCallback(
+    async (tripId: string) => {
+      if (!userId) {
+        throw new Error('Sign in required');
+      }
+      const next = await updateLocalTripStatus(userId, tripId, 'active');
       setTrips(next);
       void syncNow();
     },
@@ -391,7 +407,8 @@ export function TripProvider({ children }: { children: ReactNode }) {
       deleteExpense,
       saveReceiptExpense,
       deleteTrip,
-      finishTrip,
+      lockTrip,
+      unlockTrip,
       refresh,
       syncNow,
     }),
@@ -406,7 +423,8 @@ export function TripProvider({ children }: { children: ReactNode }) {
       deleteExpense,
       saveReceiptExpense,
       deleteTrip,
-      finishTrip,
+      lockTrip,
+      unlockTrip,
       refresh,
       syncNow,
     ]

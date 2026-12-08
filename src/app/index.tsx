@@ -26,6 +26,7 @@ import { receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
 import type { Trip } from '@/types/expense';
 import { formatCurrency } from '@/utils/currency';
 import { formatDate, syncGlyph } from '@/utils/format';
+import { isTripLocked } from '@/utils/trip-lock';
 
 const TRIPS_COLUMN = Math.min(560, MaxContentWidth);
 
@@ -226,8 +227,8 @@ function TripRow({
             <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
               {syncGlyph(trip.syncStatus)}
             </Text>
-            {trip.status === 'finished' ? (
-              <Text style={[styles.badge, { color: colors.textSecondary }]}>FINISHED</Text>
+            {isTripLocked(trip) ? (
+              <Text style={[styles.badge, { color: colors.textSecondary }]}>LOCKED</Text>
             ) : (
               <Text style={[styles.badgeActive, { color: Brand.primary }]}>ACTIVE</Text>
             )}

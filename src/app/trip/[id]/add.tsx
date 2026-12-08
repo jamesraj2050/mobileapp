@@ -140,7 +140,9 @@ export default function AddExpenseScreen() {
     return (
       <Screen>
         <View style={styles.centered}>
-          <Text style={{ color: colors.text }}>This trip is finished. Expenses are view-only.</Text>
+          <Text style={{ color: colors.text }}>
+            This report is locked. Unlock it from Review to add or edit expenses.
+          </Text>
         </View>
       </Screen>
     );
