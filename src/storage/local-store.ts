@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
+import { Platform } from 'react-native';
 
 import type { Expense, SyncStatus, Trip } from '@/types/expense';
 import { deviceCurrency, normalizeCurrency } from '@/utils/currency';
@@ -239,11 +240,31 @@ export async function updateLocalTripStatus(
 export async function persistReceiptLocally(
   sourceUri: string,
   userId: string,
-  expenseId: string
+  expenseId: string,
+  mimeType?: string | null
 ): Promise<string> {
   const baseDir = FileSystem.documentDirectory;
-  if (!baseDir) {
-    return sourceUri;
+  // Web (and any host without a document dir): store durable bytes in IndexedDB.
+  if (!baseDir || Platform.OS === 'web') {
+    const {
+      makeIdbReceiptUri,
+      putWebReceipt,
+      isIdbReceiptUri,
+    } = await import('@/storage/web-receipt-store');
+    if (isIdbReceiptUri(sourceUri)) return sourceUri;
+
+    const response = await fetch(sourceUri);
+    if (!response.ok) {
+      throw new Error('Could not read the receipt to save it locally');
+    }
+    const blob = await response.blob();
+    const path = makeIdbReceiptUri(userId, expenseId);
+    await putWebReceipt(
+      path,
+      blob,
+      mimeType || blob.type || 'image/jpeg'
+    );
+    return path;
   }
 
   const folder = `${baseDir}receipts/${userId}/`;

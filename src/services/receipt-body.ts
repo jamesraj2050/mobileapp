@@ -1,5 +1,7 @@
 import { Platform } from 'react-native';
 
+import { getWebReceipt, isIdbReceiptUri } from '@/storage/web-receipt-store';
+
 /**
  * React Native's Blob cannot be constructed from ArrayBuffer / Uint8Array.
  * `fetch(fileUri).blob()` often does exactly that under the hood and throws:
@@ -8,12 +10,21 @@ import { Platform } from 'react-native';
  * Use this module for receipt extract/upload body handling instead.
  */
 
+async function readWebBlob(uri: string): Promise<Blob> {
+  if (isIdbReceiptUri(uri)) {
+    const record = await getWebReceipt(uri);
+    if (!record) throw new Error('Could not read prepared receipt');
+    return record.blob;
+  }
+  const response = await fetch(uri);
+  if (!response.ok) throw new Error('Could not read prepared receipt');
+  return response.blob();
+}
+
 /** Byte size of a local file without constructing a Blob from an ArrayBuffer. */
 export async function localFileByteSize(uri: string): Promise<number> {
   if (Platform.OS === 'web') {
-    const response = await fetch(uri);
-    if (!response.ok) throw new Error('Could not read prepared receipt');
-    const blob = await response.blob();
+    const blob = await readWebBlob(uri);
     return blob.size;
   }
 
@@ -69,10 +80,8 @@ export async function postLocalFileBinary(
   const url = `${deps.apiBaseUrl()}${input.path}`;
 
   if (Platform.OS === 'web') {
-    const fileResponse = await fetch(input.fileUri);
-    if (!fileResponse.ok) throw new Error('Could not read the local receipt file');
-    // Browser Blob from Response is fine — only RN rejects ArrayBuffer-backed Blobs.
-    const body = await fileResponse.blob();
+    // Browser Blob is fine — only RN rejects ArrayBuffer-backed Blobs.
+    const body = await readWebBlob(input.fileUri);
     const perform = (accessToken: string) =>
       fetch(url, {
         method: 'POST',
