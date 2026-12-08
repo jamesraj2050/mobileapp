@@ -441,8 +441,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
   },
   total: {
-    fontSize: 36,
-    fontWeight: '800',
+    fontSize: 16,
+    fontWeight: '500',
     marginTop: 4,
   },
   summary: {
@@ -498,9 +498,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   amount: {
-    fontSize: 15,
-    fontWeight: '700',
-    minWidth: 64,
+    fontSize: 13,
+    fontWeight: '500',
+    minWidth: 72,
     textAlign: 'right',
   },
   receiptBtn: {
