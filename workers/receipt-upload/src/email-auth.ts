@@ -1,4 +1,5 @@
 import { AuthError, type AuthUser } from './auth';
+import { displayNameFromEmail } from './profile';
 import { execute } from './turso';
 
 const OTP_LIFETIME_MINUTES = 10;
@@ -13,6 +14,8 @@ const PASSWORD_ATTEMPT_LIMIT = 10;
 const PASSWORD_ATTEMPT_WINDOW_MINUTES = 15;
 const DUMMY_PASSWORD_HASH =
   'pbkdf2-sha256-peppered$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+/** Marker for OTP-only accounts; never matches a real password verify. */
+export const OTP_ONLY_PASSWORD_HASH = 'otp-only';
 
 export type EmailAuthEnv = {
   TURSO_DATABASE_URL: string;
@@ -20,6 +23,10 @@ export type EmailAuthEnv = {
   RESEND_API_KEY: string;
   EMAIL_FROM: string;
   OTP_SECRET: string;
+  /** Play review demo email (optional). */
+  PLAY_REVIEW_EMAIL?: string;
+  /** Fixed 6-digit OTP for the demo email (optional secret). */
+  PLAY_REVIEW_OTP?: string;
 };
 
 type ChallengePurpose = 'register' | 'login';
@@ -244,6 +251,12 @@ async function sendOtpEmail(
   }
 }
 
+function isPlayReviewAccount(env: EmailAuthEnv, email: string): boolean {
+  const demoEmail = env.PLAY_REVIEW_EMAIL?.trim().toLowerCase();
+  const demoOtp = env.PLAY_REVIEW_OTP?.trim();
+  return Boolean(demoEmail && demoOtp && email === demoEmail && /^\d{6}$/.test(demoOtp));
+}
+
 async function createChallenge(
   env: EmailAuthEnv,
   input: {
@@ -252,11 +265,13 @@ async function createChallenge(
     passwordHash?: string;
     name?: string;
     requestIp: string;
+    skipEmail?: boolean;
+    fixedOtp?: string;
   }
 ): Promise<{ challengeId: string; expiresAt: string }> {
   const ipHash = await enforceSendLimits(env, input.email, input.requestIp);
   const id = crypto.randomUUID();
-  const otp = randomOtp();
+  const otp = input.fixedOtp && /^\d{6}$/.test(input.fixedOtp) ? input.fixedOtp : randomOtp();
   const otpHash = await hmac(env.OTP_SECRET, `otp:${id}:${otp}`);
   const expiresAt = expiryIso(OTP_LIFETIME_MINUTES);
   const now = new Date().toISOString();
@@ -281,16 +296,18 @@ async function createChallenge(
     ]
   );
 
-  try {
-    await sendOtpEmail(env, input.email, otp, input.purpose, id);
-  } catch (error) {
-    await execute(
-      env.TURSO_DATABASE_URL,
-      env.TURSO_AUTH_TOKEN,
-      'DELETE FROM email_auth_challenges WHERE id = ?',
-      [id]
-    ).catch(() => undefined);
-    throw error;
+  if (!input.skipEmail) {
+    try {
+      await sendOtpEmail(env, input.email, otp, input.purpose, id);
+    } catch (error) {
+      await execute(
+        env.TURSO_DATABASE_URL,
+        env.TURSO_AUTH_TOKEN,
+        'DELETE FROM email_auth_challenges WHERE id = ?',
+        [id]
+      ).catch(() => undefined);
+      throw error;
+    }
   }
 
   return { challengeId: id, expiresAt };
@@ -366,6 +383,8 @@ function mapUser(row: Record<string, string | number | null>): AuthUser {
     googleSub: String(row.google_sub),
     email: row.email == null ? null : String(row.email),
     name: row.name == null ? null : String(row.name),
+    homeCountry: row.home_country == null ? null : String(row.home_country),
+    defaultCurrency: row.default_currency == null ? null : String(row.default_currency),
   };
 }
 
@@ -376,11 +395,63 @@ async function findUserByEmail(
   const result = await execute(
     env.TURSO_DATABASE_URL,
     env.TURSO_AUTH_TOKEN,
-    `SELECT id, google_sub, email, name
+    `SELECT id, google_sub, email, name, home_country, default_currency
      FROM users WHERE lower(email) = ? LIMIT 1`,
     [email]
   );
   return result.rows[0] ? mapUser(result.rows[0]) : null;
+}
+
+async function ensureEmailCredential(
+  env: EmailAuthEnv,
+  userId: string,
+  email: string
+): Promise<void> {
+  const existing = await execute(
+    env.TURSO_DATABASE_URL,
+    env.TURSO_AUTH_TOKEN,
+    'SELECT user_id FROM email_credentials WHERE email = ? LIMIT 1',
+    [email]
+  );
+  if (existing.rows[0]) return;
+  const now = new Date().toISOString();
+  await execute(
+    env.TURSO_DATABASE_URL,
+    env.TURSO_AUTH_TOKEN,
+    `INSERT INTO email_credentials
+      (user_id, email, password_hash, verified_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [userId, email, OTP_ONLY_PASSWORD_HASH, now, now, now]
+  );
+}
+
+async function provisionEmailUser(env: EmailAuthEnv, email: string): Promise<AuthUser> {
+  const existing = await findUserByEmail(env, email);
+  if (existing) {
+    await ensureEmailCredential(env, existing.id, email);
+    return existing;
+  }
+
+  const now = new Date().toISOString();
+  const userId = crypto.randomUUID();
+  const localSubject = `email:${crypto.randomUUID()}`;
+  const name = displayNameFromEmail(email);
+  await execute(
+    env.TURSO_DATABASE_URL,
+    env.TURSO_AUTH_TOKEN,
+    `INSERT INTO users (id, google_sub, email, name, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [userId, localSubject, email, name, now, now]
+  );
+  await ensureEmailCredential(env, userId, email);
+  return {
+    id: userId,
+    googleSub: localSubject,
+    email,
+    name,
+    homeCountry: null,
+    defaultCurrency: null,
+  };
 }
 
 export async function requestRegistrationOtp(
@@ -455,6 +526,8 @@ export async function verifyRegistrationOtp(
       googleSub: localSubject,
       email: challenge.email,
       name: challenge.name,
+      homeCountry: null,
+      defaultCurrency: null,
     };
   } else {
     await execute(
@@ -519,6 +592,7 @@ export async function signInWithPassword(
     env.TURSO_DATABASE_URL,
     env.TURSO_AUTH_TOKEN,
     `SELECT users.id, users.google_sub, users.email, users.name,
+            users.home_country, users.default_currency,
             email_credentials.password_hash
      FROM email_credentials
      INNER JOIN users ON users.id = email_credentials.user_id
@@ -527,11 +601,10 @@ export async function signInWithPassword(
     [email]
   );
   const row = result.rows[0];
-  const passwordMatches = await verifyPassword(
-    input.password,
-    row ? String(row.password_hash) : DUMMY_PASSWORD_HASH,
-    env.OTP_SECRET
-  );
+  const storedHash = row ? String(row.password_hash) : DUMMY_PASSWORD_HASH;
+  const passwordMatches =
+    storedHash !== OTP_ONLY_PASSWORD_HASH &&
+    (await verifyPassword(input.password, storedHash, env.OTP_SECRET));
   if (!row || !passwordMatches) {
     await execute(
       env.TURSO_DATABASE_URL,
@@ -554,17 +627,22 @@ export async function signInWithPassword(
 export async function requestLoginOtp(
   env: EmailAuthEnv,
   input: { email: string; requestIp: string }
-): Promise<{ challengeId: string; expiresAt: string }> {
+): Promise<{ challengeId: string; expiresAt: string; message?: string }> {
   requireEmailConfiguration(env);
   const email = validateEmail(input.email);
-  const user = await findUserByEmail(env, email);
-  if (!user) {
-    // Keep the response indistinguishable from an existing account.
-    return {
-      challengeId: crypto.randomUUID(),
-      expiresAt: expiryIso(OTP_LIFETIME_MINUTES),
-    };
+
+  // Play reviewers: issue a challenge for the fixed OTP without email delivery.
+  if (isPlayReviewAccount(env, email)) {
+    return createChallenge(env, {
+      email,
+      purpose: 'login',
+      requestIp: input.requestIp,
+      skipEmail: true,
+      fixedOtp: env.PLAY_REVIEW_OTP!.trim(),
+    });
   }
+
+  // Auto-create path: always email a real code for valid addresses (first login registers).
   return createChallenge(env, {
     email,
     purpose: 'login',
@@ -583,7 +661,5 @@ export async function verifyLoginOtp(
     input.otp,
     'login'
   );
-  const user = await findUserByEmail(env, challenge.email);
-  if (!user) throw new AuthError(400, 'Invalid or expired verification code');
-  return user;
+  return provisionEmailUser(env, challenge.email);
 }

@@ -25,7 +25,7 @@ export const SUPPORTED_CURRENCIES = [
 
 export type CurrencyCode = (typeof SUPPORTED_CURRENCIES)[number];
 
-const REGION_CURRENCY: Record<string, CurrencyCode> = {
+export const REGION_CURRENCY: Record<string, CurrencyCode> = {
   AU: 'AUD',
   US: 'USD',
   GB: 'GBP',
@@ -66,17 +66,45 @@ const REGION_CURRENCY: Record<string, CurrencyCode> = {
   SK: 'EUR',
 };
 
-export function normalizeCurrency(value?: string | null): CurrencyCode {
+/** Last-resort when nothing else is known — not AUD. */
+const NEUTRAL_FALLBACK: CurrencyCode = 'USD';
+
+export function currencyForRegion(region?: string | null): CurrencyCode | null {
+  if (!region) return null;
+  return REGION_CURRENCY[region.trim().toUpperCase()] ?? null;
+}
+
+export function normalizeCurrency(
+  value?: string | null,
+  fallback?: string | null
+): CurrencyCode {
   const code = value?.toUpperCase();
-  return SUPPORTED_CURRENCIES.includes(code as CurrencyCode)
-    ? (code as CurrencyCode)
-    : 'AUD';
+  if (code && SUPPORTED_CURRENCIES.includes(code as CurrencyCode)) {
+    return code as CurrencyCode;
+  }
+  const fallbackCode = fallback?.toUpperCase();
+  if (fallbackCode && SUPPORTED_CURRENCIES.includes(fallbackCode as CurrencyCode)) {
+    return fallbackCode as CurrencyCode;
+  }
+  return deviceCurrency();
 }
 
 export function deviceCurrency(): CurrencyCode {
   const locale = getLocales()[0];
-  if (locale?.currencyCode) return normalizeCurrency(locale.currencyCode);
-  return normalizeCurrency(locale?.regionCode ? REGION_CURRENCY[locale.regionCode] : null);
+  if (locale?.currencyCode) {
+    const code = locale.currencyCode.toUpperCase();
+    if (SUPPORTED_CURRENCIES.includes(code as CurrencyCode)) {
+      return code as CurrencyCode;
+    }
+  }
+  const fromRegion = currencyForRegion(locale?.regionCode);
+  if (fromRegion) return fromRegion;
+  return NEUTRAL_FALLBACK;
+}
+
+export function deviceRegionCode(): string | null {
+  const region = getLocales()[0]?.regionCode?.trim().toUpperCase();
+  return region && /^[A-Z]{2}$/.test(region) ? region : null;
 }
 
 export function formatCurrency(amount: number, currency: string): string {
@@ -86,4 +114,3 @@ export function formatCurrency(amount: number, currency: string): string {
     maximumFractionDigits: 2,
   })}`;
 }
-

@@ -82,5 +82,7 @@ export type AuthSession = {
     id: string;
     email: string | null;
     name: string | null;
+    homeCountry?: string | null;
+    defaultCurrency?: string | null;
   };
 };

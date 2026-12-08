@@ -212,6 +212,8 @@ export async function ensureSchema(databaseUrl: string, authToken: string): Prom
         'currency',
         "TEXT NOT NULL DEFAULT 'AUD'"
       );
+      await addColumnIfMissing(databaseUrl, authToken, 'users', 'home_country', 'TEXT');
+      await addColumnIfMissing(databaseUrl, authToken, 'users', 'default_currency', 'TEXT');
 
       await executeBatch(databaseUrl, authToken, [
         {

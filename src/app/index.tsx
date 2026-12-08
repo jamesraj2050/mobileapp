@@ -138,6 +138,7 @@ export default function MyTripsScreen() {
               onSignOut={() => void handleSignOut()}
               onBusinessTravel={() => router.replace('/')}
               onTaxWork={() => router.push('/tax-work')}
+              onProfile={() => router.push('/profile')}
               onAdd={() => router.push('/create-trip')}
               addLabel="Add a Trip"
             />
@@ -167,6 +168,7 @@ export default function MyTripsScreen() {
                 onSignOut={() => void handleSignOut()}
                 onBusinessTravel={() => router.replace('/')}
                 onTaxWork={() => router.push('/tax-work')}
+                onProfile={() => router.push('/profile')}
                 onAdd={() => router.push('/create-trip')}
                 addLabel="Add a Trip"
               />

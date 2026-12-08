@@ -38,14 +38,14 @@ import {
   toFriendlyExtractHint,
 } from '@/utils/extraction-hint';
 import type { ExpenseType, TaxWorkOtherType } from '@/types/expense';
-import { deviceCurrency } from '@/utils/currency';
+import { deviceCurrency, normalizeCurrency } from '@/utils/currency';
 import { formatPlaceName, parseDateInput, todayIso } from '@/utils/format';
 
 export default function CaptureTaxWorkReceiptScreen() {
   const router = useRouter();
   const colors = useTheme();
   const { width } = useWindowDimensions();
-  const { signOut } = useAuth();
+  const { session, signOut } = useAuth();
   const { addExpense, updateExpense } = useTaxWork();
   const [type, setType] = useState<ExpenseType | null>(null);
   const [description, setDescription] = useState('');
@@ -56,7 +56,9 @@ export default function CaptureTaxWorkReceiptScreen() {
   const [otherDescription, setOtherDescription] = useState('');
   const [date, setDate] = useState(todayIso());
   const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState(deviceCurrency);
+  const [currency, setCurrency] = useState(() =>
+    normalizeCurrency(session?.user.defaultCurrency, deviceCurrency())
+  );
   const [detectedAmount, setDetectedAmount] = useState<number | null>(null);
   const [receiptUri, setReceiptUri] = useState<string | null>(null);
   const [receiptMime, setReceiptMime] = useState<string | null>(null);

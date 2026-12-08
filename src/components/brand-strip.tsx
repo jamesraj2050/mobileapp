@@ -22,6 +22,7 @@ type Props = {
   onTaxWork?: () => void;
   onAdd?: () => void;
   addLabel?: string;
+  onProfile?: () => void;
   actionLabel?: string;
   onAction?: () => void;
   style?: ViewStyle;
@@ -38,6 +39,7 @@ export function BrandStrip({
   onTaxWork,
   onAdd,
   addLabel,
+  onProfile,
   actionLabel,
   onAction,
   style,
@@ -192,6 +194,17 @@ export function BrandStrip({
       </Pressable>
     ) : null;
 
+  const profileControl = onProfile ? (
+    <Pressable
+      onPress={onProfile}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel="Open profile"
+      style={({ pressed }) => [styles.profileButton, pressed && styles.pressed]}>
+      <Text style={styles.profileLabel}>👤</Text>
+    </Pressable>
+  ) : null;
+
   const addControl = onAdd ? (
     <Pressable
       onPress={onAdd}
@@ -218,6 +231,7 @@ export function BrandStrip({
         <ArkLogo height={hasNavigation ? 28 : 40} onDark />
         <View style={styles.titleSlot}>{titleControl}</View>
         {textActionControl}
+        {profileControl}
         {addControl}
       </View>
     </View>
@@ -283,6 +297,20 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  profileButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  profileLabel: {
+    fontSize: 16,
+    lineHeight: 18,
   },
   addAction: {
     flexShrink: 0,

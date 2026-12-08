@@ -9,6 +9,8 @@
  *   EMAIL_FROM          (verified sender, for example TTR <login@example.com>)
  *   OTP_SECRET          (at least 32 random bytes; never expose to the app)
  *   GEMINI_API_KEY      (Google AI Studio key for receipt extraction)
+ *   PLAY_REVIEW_EMAIL   (optional demo inbox for Play review)
+ *   PLAY_REVIEW_OTP     (optional fixed 6-digit code for that inbox)
  *
  * Optional vars:
  *   GEMINI_MODEL        (default gemini-2.0-flash)
@@ -40,6 +42,12 @@ import {
   extractReceiptWithGemini,
   sniffReceiptMime,
 } from './gemini';
+import {
+  deleteUserAccount,
+  seedProfileIfEmpty,
+  serializeUser,
+  updateUserProfile,
+} from './profile';
 import { ensureSchema } from './schema';
 import { execute, type SqlValue } from './turso';
 
@@ -53,10 +61,29 @@ export interface Env {
   OTP_SECRET: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  PLAY_REVIEW_EMAIL?: string;
+  PLAY_REVIEW_OTP?: string;
   /** Set only for local wrangler remote self-tests — never in production. */
   ALLOW_DEBUG_EXTRACT?: string;
   /** Deprecated shared secret — ignored for authenticated routes. */
   UPLOAD_SECRET?: string;
+}
+
+function requestCountry(request: Request): string | null {
+  return request.headers.get('CF-IPCountry');
+}
+
+async function finalizeAuthUser(
+  env: Env,
+  request: Request,
+  user: AuthUser,
+  hints?: { localeCountry?: string | null; localeCurrency?: string | null }
+): Promise<AuthUser> {
+  return seedProfileIfEmpty(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN, user, {
+    cfCountry: requestCountry(request),
+    localeCountry: hints?.localeCountry,
+    localeCurrency: hints?.localeCurrency,
+  });
 }
 
 /** Max body size for AI extract (Gemini). Storage uploads use the tighter cloud limit. */
@@ -311,7 +338,7 @@ function mapTaxWorkExpense(row: Record<string, SqlValue>) {
     date: String(row.date),
     amount: Number(row.amount),
     description: String(row.description ?? ''),
-    currency: String(row.currency ?? 'AUD'),
+    currency: String(row.currency ?? 'USD'),
     details: {},
     receiptUri: row.receipt_uri == null ? null : String(row.receipt_uri),
     receiptKey: row.receipt_key == null ? null : String(row.receipt_key),
@@ -458,7 +485,7 @@ async function upsertTaxWorkExpense(
       [
         expense.type,
         expense.description?.trim() ?? '',
-        expense.currency ?? 'AUD',
+        expense.currency ?? 'USD',
         expense.type === 'other' ? expense.otherType ?? null : null,
         expense.type === 'other' ? expense.otherDescription?.trim() ?? '' : '',
         expense.date,
@@ -488,7 +515,7 @@ async function upsertTaxWorkExpense(
       userId,
       expense.type,
       expense.description?.trim() ?? '',
-      expense.currency ?? 'AUD',
+      expense.currency ?? 'USD',
       expense.type === 'other' ? expense.otherType ?? null : null,
       expense.type === 'other' ? expense.otherDescription?.trim() ?? '' : '',
       expense.date,
@@ -739,7 +766,7 @@ export default {
             'POST /auth/login/verify-otp',
             'POST /auth/refresh',
             'POST /auth/logout',
-            'GET /me',
+            'GET|PATCH|DELETE /me',
             'GET|POST /trips',
             'GET|PATCH|DELETE /trips/:tripId',
             'POST /trips/:tripId/expenses',
@@ -765,11 +792,12 @@ export default {
         const googleToken = bearerToken(request);
         if (!googleToken) return errorResponse(401, 'Missing Google ID token');
         const claims = await verifyGoogleIdToken(googleToken, env.GOOGLE_CLIENT_IDS);
-        const user = await getOrCreateUser(
+        let user = await getOrCreateUser(
           env.TURSO_DATABASE_URL,
           env.TURSO_AUTH_TOKEN,
           claims
         );
+        user = await finalizeAuthUser(env, request, user);
         const tokens = await createAppSession(
           env.TURSO_DATABASE_URL,
           env.TURSO_AUTH_TOKEN,
@@ -777,7 +805,7 @@ export default {
         );
         return json({
           ...tokens,
-          user: { id: user.id, email: user.email, name: user.name },
+          user: serializeUser(user),
         }, 201);
       }
 
@@ -811,10 +839,11 @@ export default {
         if (!body.challengeId || !body.otp) {
           return errorResponse(400, 'Verification code is required');
         }
-        const user = await verifyRegistrationOtp(env, {
+        let user = await verifyRegistrationOtp(env, {
           challengeId: body.challengeId,
           otp: body.otp,
         });
+        user = await finalizeAuthUser(env, request, user);
         const tokens = await createAppSession(
           env.TURSO_DATABASE_URL,
           env.TURSO_AUTH_TOKEN,
@@ -822,7 +851,7 @@ export default {
         );
         return json({
           ...tokens,
-          user: { id: user.id, email: user.email, name: user.name },
+          user: serializeUser(user),
         }, 201);
       }
 
@@ -833,11 +862,12 @@ export default {
         if (!body.email || !body.password) {
           return errorResponse(400, 'Email and password are required');
         }
-        const user = await signInWithPassword(env, {
+        let user = await signInWithPassword(env, {
           email: body.email,
           password: body.password,
           requestIp: request.headers.get('CF-Connecting-IP') ?? '',
         });
+        user = await finalizeAuthUser(env, request, user);
         const tokens = await createAppSession(
           env.TURSO_DATABASE_URL,
           env.TURSO_AUTH_TOKEN,
@@ -845,7 +875,7 @@ export default {
         );
         return json({
           ...tokens,
-          user: { id: user.id, email: user.email, name: user.name },
+          user: serializeUser(user),
         });
       }
 
@@ -860,7 +890,7 @@ export default {
         });
         return json({
           ...challenge,
-          message: 'If an account exists, a sign-in code has been emailed',
+          message: 'A sign-in code has been emailed if delivery succeeded',
         });
       }
 
@@ -870,13 +900,19 @@ export default {
         const body = (await request.json()) as {
           challengeId?: string;
           otp?: string;
+          localeCountry?: string;
+          localeCurrency?: string;
         };
         if (!body.challengeId || !body.otp) {
           return errorResponse(400, 'Verification code is required');
         }
-        const user = await verifyLoginOtp(env, {
+        let user = await verifyLoginOtp(env, {
           challengeId: body.challengeId,
           otp: body.otp,
+        });
+        user = await finalizeAuthUser(env, request, user, {
+          localeCountry: body.localeCountry,
+          localeCurrency: body.localeCurrency,
         });
         const tokens = await createAppSession(
           env.TURSO_DATABASE_URL,
@@ -885,7 +921,7 @@ export default {
         );
         return json({
           ...tokens,
-          user: { id: user.id, email: user.email, name: user.name },
+          user: serializeUser(user),
         });
       }
 
@@ -901,11 +937,7 @@ export default {
         );
         return json({
           ...refreshed.tokens,
-          user: {
-            id: refreshed.user.id,
-            email: refreshed.user.email,
-            name: refreshed.user.name,
-          },
+          user: serializeUser(refreshed.user),
         });
       }
 
@@ -927,11 +959,32 @@ export default {
       const user = await authenticate(request, env);
 
       if (request.method === 'GET' && path === '/me') {
-        return json({
-          id: user.id,
-          email: user.email,
-          name: user.name,
-        });
+        return json(serializeUser(user));
+      }
+
+      if (request.method === 'PATCH' && path === '/me') {
+        const body = (await request.json()) as {
+          name?: string;
+          homeCountry?: string | null;
+          defaultCurrency?: string | null;
+        };
+        const updated = await updateUserProfile(
+          env.TURSO_DATABASE_URL,
+          env.TURSO_AUTH_TOKEN,
+          user.id,
+          body
+        );
+        return json(serializeUser(updated));
+      }
+
+      if (request.method === 'DELETE' && path === '/me') {
+        await deleteUserAccount(
+          env.TURSO_DATABASE_URL,
+          env.TURSO_AUTH_TOKEN,
+          env.RECEIPTS,
+          user.id
+        );
+        return json({ ok: true });
       }
 
       if (request.method === 'GET' && path === '/trips') {
@@ -1203,7 +1256,7 @@ export default {
             id: expenseId,
             type: body.type ?? String(existing.type),
             description: body.description ?? String(existing.description ?? ''),
-            currency: body.currency ?? String(existing.currency ?? 'AUD'),
+            currency: body.currency ?? String(existing.currency ?? 'USD'),
             otherType:
               body.otherType === undefined
                 ? existing.other_type == null
