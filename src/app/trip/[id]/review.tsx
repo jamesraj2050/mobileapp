@@ -25,18 +25,7 @@ import {
   expenseStatementFileName,
 } from '@/utils/expense-statement';
 import { formatDateRange, formatMoney } from '@/utils/format';
-
-function downloadHtmlOnWeb(html: string, fileName: string): void {
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${fileName}.html`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
+import { printHtmlAsPdfOnWeb } from '@/utils/report-web';
 
 export default function ReviewTripScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -83,7 +72,7 @@ export default function ReviewTripScreen() {
     setStatementBusy(true);
     try {
       if (Platform.OS === 'web') {
-        downloadHtmlOnWeb(statementHtml(), expenseStatementFileName(trip));
+        printHtmlAsPdfOnWeb(statementHtml());
         return;
       }
       const uri = await ensureStatementPdf();

@@ -1,5 +1,6 @@
 import { expenseTypeMeta } from '@/constants/expense-types';
 import type { Trip } from '@/types/expense';
+import { expenseRouteLabel } from '@/utils/expense-route';
 import { formatDate, formatMoney } from '@/utils/format';
 
 function escapeHtml(value: string): string {
@@ -26,42 +27,51 @@ export function buildExpenseStatementHtml(trip: Trip): string {
       ? expenses
           .map((expense, index) => {
             const type = expenseTypeMeta(expense.type).label;
+            const route = expenseRouteLabel(expense.details);
             return `
               <tr>
                 <td class="serial">${index + 1}</td>
                 <td>${escapeHtml(formatDate(expense.date))}</td>
                 <td>${escapeHtml(type)}</td>
+                <td class="route">${route ? escapeHtml(route) : '—'}</td>
                 <td class="amount">${escapeHtml(formatMoney(expense.amount))}</td>
                 <td class="receipt">${expense.receiptStatus === 'attached' ? 'Yes' : 'No'}</td>
               </tr>`;
           })
           .join('')
-      : '<tr><td colspan="5" class="empty">No expenses recorded</td></tr>';
+      : '<tr><td colspan="6" class="empty">No expenses recorded</td></tr>';
 
   return `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${escapeHtml(expenseStatementFileName(trip))}</title>
     <style>
-      @page { margin: 24px; }
+      @page { margin: 18px; size: A4 landscape; }
       * { box-sizing: border-box; }
-      body { margin: 0; color: #000; font-family: Arial, Helvetica, sans-serif; font-size: 12px; }
+      body { margin: 0; color: #000; font-family: Arial, Helvetica, sans-serif; font-size: 11px; }
       table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-      th, td { border: 1px solid #000; padding: 7px 6px; vertical-align: middle; }
+      th, td { border: 1px solid #000; padding: 6px 5px; vertical-align: middle; word-wrap: break-word; }
       .meta th { width: 110px; text-align: left; font-weight: 700; }
       .meta td { font-weight: 600; }
       .report { margin-top: 12px; }
       .report thead th { background: #FFF200; text-align: left; font-weight: 700; }
-      .report th:nth-child(1), .report td:nth-child(1) { width: 55px; }
-      .report th:nth-child(2), .report td:nth-child(2) { width: 105px; }
-      .report th:nth-child(4), .report td:nth-child(4) { width: 95px; }
-      .report th:nth-child(5), .report td:nth-child(5) { width: 150px; }
+      .report th:nth-child(1), .report td:nth-child(1) { width: 48px; }
+      .report th:nth-child(2), .report td:nth-child(2) { width: 88px; }
+      .report th:nth-child(3), .report td:nth-child(3) { width: 110px; }
+      .report th:nth-child(4), .report td:nth-child(4) { width: 160px; }
+      .report th:nth-child(5), .report td:nth-child(5) { width: 90px; }
+      .report th:nth-child(6), .report td:nth-child(6) { width: 88px; }
       .serial, .receipt { text-align: center; }
+      .route { font-size: 10px; }
       .amount { text-align: right; white-space: nowrap; }
       .empty { height: 80px; text-align: center; }
       .total-label { text-align: right; font-weight: 700; }
       .total-amount { background: #FFF200; font-weight: 800; }
+      @media print {
+        body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      }
     </style>
   </head>
   <body>
@@ -78,14 +88,15 @@ export function buildExpenseStatementHtml(trip: Trip): string {
           <th>SL No</th>
           <th>Date</th>
           <th>Type of expense</th>
+          <th>Route (From to To)</th>
           <th>Amount</th>
-          <th>Receipt attached (Yes/No)</th>
+          <th>Receipt</th>
         </tr>
       </thead>
       <tbody>${rows}</tbody>
       <tfoot>
         <tr>
-          <td colspan="3" class="total-label">Total</td>
+          <td colspan="4" class="total-label">Total</td>
           <td class="amount total-amount">${escapeHtml(formatMoney(total))}</td>
           <td></td>
         </tr>

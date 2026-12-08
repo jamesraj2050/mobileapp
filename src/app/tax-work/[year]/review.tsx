@@ -28,32 +28,7 @@ import {
   taxYearStatementFileName,
   taxYearTotals,
 } from '@/utils/tax-year-statement';
-
-function printReportOnWeb(html: string): void {
-  const reportWindow = globalThis.window?.open('', '_blank');
-  if (!reportWindow) {
-    throw new Error('Allow pop-ups to generate the report');
-  }
-  reportWindow.document.open();
-  reportWindow.document.write(html);
-  reportWindow.document.close();
-  reportWindow.setTimeout(() => {
-    reportWindow.focus();
-    reportWindow.print();
-  }, 150);
-}
-
-function downloadHtmlOnWeb(html: string, fileName: string): void {
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${fileName}.html`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
+import { printHtmlAsPdfOnWeb } from '@/utils/report-web';
 
 export default function TaxWorkYearReviewScreen() {
   const params = useLocalSearchParams<{ year: string }>();
@@ -105,7 +80,7 @@ export default function TaxWorkYearReviewScreen() {
     setBusy(true);
     try {
       if (Platform.OS === 'web') {
-        printReportOnWeb(statementHtml());
+        printHtmlAsPdfOnWeb(statementHtml());
         setGenerated(true);
         return;
       }
@@ -125,7 +100,8 @@ export default function TaxWorkYearReviewScreen() {
     setBusy(true);
     try {
       if (Platform.OS === 'web') {
-        downloadHtmlOnWeb(statementHtml(), fileName);
+        // Same print → Save as PDF path as Generate (expo-print file export is native-only).
+        printHtmlAsPdfOnWeb(statementHtml());
         setGenerated(true);
         return;
       }
