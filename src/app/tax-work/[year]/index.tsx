@@ -2,7 +2,6 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Linking,
   Platform,
   Pressable,
@@ -24,6 +23,7 @@ import type { TaxWorkExpense } from '@/types/expense';
 import { formatCurrency } from '@/utils/currency';
 import { formatDate } from '@/utils/format';
 import { downloadBytesInBrowser } from '@/utils/receipt-download';
+import { showUserAlert } from '@/utils/user-alert';
 import {
   taxWorkDescription,
   taxWorkTypeLabel,
@@ -83,7 +83,7 @@ export default function TaxWorkYearScreen() {
         await Linking.openURL(resolved.uri);
       }
     } catch (cause) {
-      Alert.alert(
+      showUserAlert(
         'Could not download receipt',
         cause instanceof Error ? cause.message : 'Receipt is not available yet.'
       );

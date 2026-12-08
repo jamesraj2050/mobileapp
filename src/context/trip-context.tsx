@@ -22,6 +22,7 @@ import {
   loadLocalTrips,
   persistReceiptLocally,
   setActiveLocalUserId,
+  updateLocalExpense,
   updateLocalTripStatus,
 } from '@/storage/local-store';
 import type { Expense, ExpenseType, Trip } from '@/types/expense';
@@ -59,6 +60,13 @@ type TripContextValue = {
     }
   ) => Promise<Expense | null>;
   deleteExpense: (tripId: string, expenseId: string) => Promise<void>;
+  /** Replace a missing/failed local receipt so cloud upload can succeed. */
+  replaceExpenseReceipt: (input: {
+    tripId: string;
+    expenseId: string;
+    localUri: string;
+    mimeType?: string | null;
+  }) => Promise<void>;
   /** Fast path: camera/file → local save → background sync. */
   saveReceiptExpense: (input: {
     tripId: string;
@@ -336,6 +344,36 @@ export function TripProvider({ children }: { children: ReactNode }) {
     [userId, syncNow]
   );
 
+  const replaceExpenseReceipt = useCallback(
+    async (input: {
+      tripId: string;
+      expenseId: string;
+      localUri: string;
+      mimeType?: string | null;
+    }) => {
+      if (!userId) {
+        throw new Error('Sign in required');
+      }
+      const localPath = await persistReceiptLocally(
+        input.localUri,
+        userId,
+        input.expenseId,
+        input.mimeType
+      );
+      const next = await updateLocalExpense(userId, input.tripId, input.expenseId, {
+        localReceiptUri: localPath,
+        receiptUri: localPath,
+        receiptKey: null,
+        receiptStatus: 'attached',
+        receiptUploadStatus: 'pending',
+        syncStatus: 'pending',
+      });
+      setTrips(next);
+      void syncNow();
+    },
+    [userId, syncNow]
+  );
+
   const lockTrip = useCallback(
     async (tripId: string) => {
       if (!userId) {
@@ -411,6 +449,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       createTrip,
       addExpense,
       deleteExpense,
+      replaceExpenseReceipt,
       saveReceiptExpense,
       deleteTrip,
       lockTrip,
@@ -427,6 +466,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       createTrip,
       addExpense,
       deleteExpense,
+      replaceExpenseReceipt,
       saveReceiptExpense,
       deleteTrip,
       lockTrip,
