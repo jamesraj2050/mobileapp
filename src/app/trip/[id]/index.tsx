@@ -23,11 +23,12 @@ import { Brand, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
-import { resolveReceiptViewUri } from '@/services/api';
+import { fetchReceiptPayload, resolveReceiptViewUri } from '@/services/api';
 import { loadLocalTrips, receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
 import type { Expense, Trip } from '@/types/expense';
 import { formatCurrency } from '@/utils/currency';
 import { formatDateShort, syncGlyph } from '@/utils/format';
+import { downloadBytesInBrowser } from '@/utils/receipt-download';
 import { isTripLocked } from '@/utils/trip-lock';
 
 export default function TripExpensesScreen() {
@@ -150,50 +151,30 @@ export default function TripExpensesScreen() {
     if (!hasReceipt(expense)) return;
     setDownloadingReceiptId(expense.id);
     try {
-      const resolved = await resolveReceiptViewUri({
+      const receiptInput = {
         localReceiptUri: expense.localReceiptUri,
         receiptUri: expense.receiptUri,
         receiptKey: expense.receiptKey,
-      });
+      };
 
       if (Platform.OS === 'web') {
-        const response = await fetch(resolved.uri);
-        if (!response.ok) {
-          throw new Error('Could not prepare the receipt download');
-        }
-        const blob = await response.blob();
-        const extension = resolved.isPdf
-          ? 'pdf'
-          : blob.type.includes('png')
-            ? 'png'
-            : blob.type.includes('webp')
-              ? 'webp'
-              : 'jpg';
-        const downloadUrl = URL.createObjectURL(blob);
-        const link = document.createElement('a');
+        const payload = await fetchReceiptPayload(receiptInput);
         const expenseType = expenseTypeMeta(expense.type)
           .label.replace(/[^a-zA-Z0-9]+/g, '-')
           .replace(/^-|-$/g, '');
-        link.href = downloadUrl;
-        link.download = `${expenseType}-${expense.date}-${expense.id.slice(0, 8)}.${extension}`;
-        link.style.display = 'none';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        // Revoking immediately can cancel downloads in Chrome/Safari.
-        globalThis.setTimeout(() => {
-          URL.revokeObjectURL(downloadUrl);
-          if (resolved.uri.startsWith('blob:')) {
-            URL.revokeObjectURL(resolved.uri);
-          }
-        }, 30_000);
+        downloadBytesInBrowser(
+          payload.bytes,
+          `${expenseType}-${expense.date}-${expense.id.slice(0, 8)}`,
+          payload
+        );
         return;
       }
 
+      const resolved = await resolveReceiptViewUri(receiptInput);
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(resolved.uri, {
           dialogTitle: 'Save receipt',
-          mimeType: resolved.isPdf ? 'application/pdf' : 'image/*',
+          mimeType: resolved.mimeType,
         });
         return;
       }
