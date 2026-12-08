@@ -1503,8 +1503,25 @@ export default {
 
         const headers = new Headers(corsHeaders());
         object.writeHttpMetadata(headers);
+        // Older R2 objects may lack httpMetadata; browsers then guess wrong and save junk.
+        if (!headers.get('Content-Type')) {
+          const lower = key.toLowerCase();
+          headers.set(
+            'Content-Type',
+            lower.endsWith('.png')
+              ? 'image/png'
+              : lower.endsWith('.webp')
+                ? 'image/webp'
+                : lower.endsWith('.pdf')
+                  ? 'application/pdf'
+                  : lower.endsWith('.heic') || lower.endsWith('.heif')
+                    ? 'image/heic'
+                    : 'image/jpeg'
+          );
+        }
         headers.set('etag', object.httpEtag);
         headers.set('Cache-Control', 'private, max-age=300');
+        headers.set('X-Content-Type-Options', 'nosniff');
         return new Response(object.body, { headers });
       }
 

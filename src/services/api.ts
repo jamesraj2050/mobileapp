@@ -4,6 +4,11 @@ import {
   loadAuthSession,
   saveAuthSession,
 } from '@/auth/session';
+import {
+  encodeReceiptKeyPath,
+  sniffReceiptFormat,
+  type SniffedReceipt,
+} from '@/utils/receipt-download';
 import { Platform } from 'react-native';
 
 function apiBaseUrl(): string {
@@ -718,60 +723,102 @@ export function isPdfMimeOrUri(mimeType?: string | null, uri?: string | null): b
   return false;
 }
 
+export type ReceiptPayload = SniffedReceipt & {
+  bytes: Uint8Array;
+};
+
+/**
+ * Fetch receipt bytes from the Worker (or a usable local URI) and verify magic bytes.
+ * Rejects JSON/HTML error bodies that would otherwise be saved as a fake `.jpg`.
+ */
+export async function fetchReceiptPayload(input: {
+  localReceiptUri?: string | null;
+  receiptUri?: string | null;
+  receiptKey?: string | null;
+}): Promise<ReceiptPayload> {
+  const local = input.localReceiptUri || input.receiptUri;
+  const nativeLocal =
+    Platform.OS !== 'web' &&
+    !!local &&
+    (local.startsWith('file:') || local.startsWith('content:'));
+  // On web, persisted blob: URLs die after refresh — prefer receiptKey when present.
+  const webSessionBlob =
+    Platform.OS === 'web' && !!local?.startsWith('blob:') && !input.receiptKey;
+
+  if (nativeLocal || webSessionBlob) {
+    const response = await fetch(local!);
+    if (!response.ok) {
+      throw new Error('Could not read the local receipt file');
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const sniffed = sniffReceiptFormat(bytes);
+    return { bytes, ...sniffed };
+  }
+
+  if (!input.receiptKey) {
+    if (Platform.OS === 'web' && local?.startsWith('blob:')) {
+      const response = await fetch(local);
+      if (!response.ok) {
+        throw new Error('Could not read the local receipt file');
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const sniffed = sniffReceiptFormat(bytes);
+      return { bytes, ...sniffed };
+    }
+    throw new Error('No receipt available to view');
+  }
+
+  const response = await authenticatedFetch(
+    `/receipts/${encodeReceiptKeyPath(input.receiptKey)}`
+  );
+
+  if (!response.ok) {
+    // Avoid callers saving the JSON error body as a .jpg.
+    throw new ApiError(response.status, 'Could not download receipt');
+  }
+
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  try {
+    const sniffed = sniffReceiptFormat(bytes);
+    return { bytes, ...sniffed };
+  } catch (error) {
+    const headerType = (response.headers.get('Content-Type') || '').toLowerCase();
+    if (headerType.includes('json') || headerType.includes('text/html')) {
+      throw new ApiError(response.status || 502, 'Could not download receipt');
+    }
+    throw error;
+  }
+}
+
 /**
  * Resolve a viewable local URI for a receipt.
- * Prefers on-device file; otherwise downloads via authenticated Worker API.
+ * Prefers on-device file on native; on web prefers cloud bytes when receiptKey exists.
  */
 export async function resolveReceiptViewUri(input: {
   localReceiptUri?: string | null;
   receiptUri?: string | null;
   receiptKey?: string | null;
-}): Promise<{ uri: string; isPdf: boolean }> {
-  const local = input.localReceiptUri || input.receiptUri;
-  const isUsableLocalUri =
-    local?.startsWith('blob:') ||
-    (Platform.OS !== 'web' &&
-      (local?.startsWith('file:') || local?.startsWith('content:')));
-  if (local && isUsableLocalUri) {
-    return { uri: local, isPdf: isPdfMimeOrUri(null, local) };
-  }
-
-  if (!input.receiptKey) {
-    throw new Error('No receipt available to view');
-  }
-
-  const response = await authenticatedFetch(
-    `/receipts/${encodeURIComponent(input.receiptKey)}`
-  );
-
-  if (!response.ok) {
-    throw new ApiError(response.status, 'Could not download receipt');
-  }
-
-  const contentType = response.headers.get('Content-Type') || 'image/jpeg';
-  const isPdf = contentType.includes('pdf') || isPdfMimeOrUri(contentType, input.receiptKey);
+}): Promise<{ uri: string; isPdf: boolean; mimeType: string }> {
+  const payload = await fetchReceiptPayload(input);
   const FileSystem = await import('expo-file-system/legacy');
   const base = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
   if (!base) {
-    // Web fallback: object URL
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    return { uri: objectUrl, isPdf };
+    const copy = Uint8Array.from(payload.bytes);
+    const objectUrl = URL.createObjectURL(
+      new Blob([copy], { type: payload.mimeType })
+    );
+    return { uri: objectUrl, isPdf: payload.isPdf, mimeType: payload.mimeType };
   }
 
-  const ext = isPdf ? 'pdf' : contentType.includes('png') ? 'png' : 'jpg';
-  const dest = `${base}receipt-view-${Date.now()}.${ext}`;
-  const buffer = await response.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
+  const dest = `${base}receipt-view-${Date.now()}.${payload.extension}`;
   let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!);
+  for (let i = 0; i < payload.bytes.length; i++) {
+    binary += String.fromCharCode(payload.bytes[i]!);
   }
-  // Avoid huge stack from apply; chunk base64
   const base64 = globalThis.btoa(binary);
   await FileSystem.writeAsStringAsync(dest, base64, {
     encoding: FileSystem.EncodingType.Base64,
   });
 
-  return { uri: dest, isPdf };
+  return { uri: dest, isPdf: payload.isPdf, mimeType: payload.mimeType };
 }

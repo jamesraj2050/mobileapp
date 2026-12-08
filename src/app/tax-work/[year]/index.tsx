@@ -19,10 +19,11 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useTaxWork } from '@/context/tax-work-context';
 import { useTheme } from '@/hooks/use-theme';
-import { resolveReceiptViewUri } from '@/services/api';
+import { fetchReceiptPayload, resolveReceiptViewUri } from '@/services/api';
 import type { TaxWorkExpense } from '@/types/expense';
 import { formatCurrency } from '@/utils/currency';
 import { formatDate } from '@/utils/format';
+import { downloadBytesInBrowser } from '@/utils/receipt-download';
 import {
   taxWorkDescription,
   taxWorkTypeLabel,
@@ -62,29 +63,21 @@ export default function TaxWorkYearScreen() {
     if (!expense.localReceiptUri && !expense.receiptUri && !expense.receiptKey) return;
     setDownloadingId(expense.id);
     try {
-      const resolved = await resolveReceiptViewUri(expense);
       if (Platform.OS === 'web') {
-        const response = await fetch(resolved.uri);
-        const blob = await response.blob();
-        const extension = resolved.isPdf
-          ? 'pdf'
-          : blob.type.includes('png')
-            ? 'png'
-            : blob.type.includes('webp')
-              ? 'webp'
-              : 'jpg';
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `${taxWorkTypeLabel(expense).replace(/[^a-zA-Z0-9]+/g, '-')}-${expense.date}.${extension}`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(url);
-      } else if (await Sharing.isAvailableAsync()) {
+        const payload = await fetchReceiptPayload(expense);
+        downloadBytesInBrowser(
+          payload.bytes,
+          `${taxWorkTypeLabel(expense).replace(/[^a-zA-Z0-9]+/g, '-')}-${expense.date}`,
+          payload
+        );
+        return;
+      }
+
+      const resolved = await resolveReceiptViewUri(expense);
+      if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(resolved.uri, {
           dialogTitle: 'Save receipt',
-          mimeType: resolved.isPdf ? 'application/pdf' : 'image/*',
+          mimeType: resolved.mimeType,
         });
       } else {
         await Linking.openURL(resolved.uri);
