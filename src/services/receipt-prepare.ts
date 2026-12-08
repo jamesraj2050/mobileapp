@@ -2,6 +2,10 @@ import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
 import { isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
 import { localFileByteSize } from '@/services/receipt-body';
+import {
+  createObjectUrlFromIdbReceipt,
+  isIdbReceiptUri,
+} from '@/storage/web-receipt-store';
 
 /** Hard limit for every receipt object stored in R2 / cloud. */
 export const MAX_CLOUD_RECEIPT_BYTES = 100 * 1024;
@@ -58,43 +62,56 @@ export async function prepareReceiptForStorage(
   uri: string,
   mimeType?: string | null
 ): Promise<{ uri: string; mimeType: string }> {
-  const normalized = normalizeReceiptMime(mimeType, uri);
+  let workingUri = uri;
+  let revokeTemp: (() => void) | null = null;
+  let normalized = normalizeReceiptMime(mimeType, uri);
 
-  if (isPdfMimeOrUri(normalized, uri)) {
-    // Feasible conversion needs pdf.js (web) or a native PDF renderer (mobile build).
-    // Do not silently upload the PDF — surface a clear next step instead.
-    throw new PdfNeedsImageError();
+  if (isIdbReceiptUri(uri)) {
+    const temp = await createObjectUrlFromIdbReceipt(uri);
+    workingUri = temp.uri;
+    revokeTemp = temp.revoke;
+    normalized = normalizeReceiptMime(mimeType || temp.mimeType, workingUri);
   }
 
-  const widths = [1200, 1000, 800, 640, 512, 420, 360];
-  const qualities = [0.72, 0.58, 0.45, 0.34, 0.26, 0.2];
+  try {
+    if (isPdfMimeOrUri(normalized, workingUri)) {
+      // Feasible conversion needs pdf.js (web) or a native PDF renderer (mobile build).
+      // Do not silently upload the PDF — surface a clear next step instead.
+      throw new PdfNeedsImageError();
+    }
 
-  let lastUri = uri;
-  for (const width of widths) {
-    for (const quality of qualities) {
-      try {
-        const saved = await manipulateAsync(
-          uri,
-          [{ resize: { width } }],
-          { compress: quality, format: SaveFormat.JPEG }
-        );
-        lastUri = saved.uri;
-        // Never use fetch(uri).blob() on native — that rebuilds Blob from ArrayBuffer.
-        const size = await localFileByteSize(saved.uri);
-        if (size > 0 && size <= MAX_CLOUD_RECEIPT_BYTES) {
-          return { uri: saved.uri, mimeType: 'image/jpeg' };
+    const widths = [1200, 1000, 800, 640, 512, 420, 360];
+    const qualities = [0.72, 0.58, 0.45, 0.34, 0.26, 0.2];
+
+    let lastUri = workingUri;
+    for (const width of widths) {
+      for (const quality of qualities) {
+        try {
+          const saved = await manipulateAsync(
+            workingUri,
+            [{ resize: { width } }],
+            { compress: quality, format: SaveFormat.JPEG }
+          );
+          lastUri = saved.uri;
+          // Never use fetch(uri).blob() on native — that rebuilds Blob from ArrayBuffer.
+          const size = await localFileByteSize(saved.uri);
+          if (size > 0 && size <= MAX_CLOUD_RECEIPT_BYTES) {
+            return { uri: saved.uri, mimeType: 'image/jpeg' };
+          }
+        } catch {
+          // try next step
         }
-      } catch {
-        // try next step
       }
     }
-  }
 
-  const finalSize = await localFileByteSize(lastUri).catch(() => Number.POSITIVE_INFINITY);
-  if (finalSize <= MAX_CLOUD_RECEIPT_BYTES) {
-    return { uri: lastUri, mimeType: 'image/jpeg' };
+    const finalSize = await localFileByteSize(lastUri).catch(() => Number.POSITIVE_INFINITY);
+    if (finalSize <= MAX_CLOUD_RECEIPT_BYTES) {
+      return { uri: lastUri, mimeType: 'image/jpeg' };
+    }
+    throw new Error(
+      'Could not compress this receipt under 100 KB. Try a clearer, closer photo of the receipt.'
+    );
+  } finally {
+    revokeTemp?.();
   }
-  throw new Error(
-    'Could not compress this receipt under 100 KB. Try a clearer, closer photo of the receipt.'
-  );
 }

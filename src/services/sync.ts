@@ -220,9 +220,25 @@ async function uploadPendingReceipts(userId: string, trips: Trip[]): Promise<Tri
         // Push receipt_key to Turso on next metadata sync
         syncStatus: 'pending',
       });
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error ?? '');
+      const localLost =
+        /Could not read|expired|missing|IndexedDB|Failed to fetch|Network request failed/i.test(
+          message
+        ) &&
+        (expense.localReceiptUri?.startsWith('blob:') ||
+          expense.localReceiptUri?.startsWith('idb-receipt:'));
+
       current = await updateLocalExpense(userId, tripId, expense.id, {
         receiptUploadStatus: 'failed',
+        // Dead browser blob: URLs can never upload — clear so UI asks to re-attach.
+        ...(localLost && expense.localReceiptUri?.startsWith('blob:')
+          ? {
+              localReceiptUri: null,
+              receiptUri: null,
+              receiptStatus: 'missing' as const,
+            }
+          : {}),
       });
     }
   }

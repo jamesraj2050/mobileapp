@@ -799,11 +799,24 @@ export async function fetchReceiptPayload(input: {
   receiptKey?: string | null;
 }): Promise<ReceiptPayload> {
   const local = input.localReceiptUri || input.receiptUri;
+  const { getWebReceipt, isIdbReceiptUri } = await import('@/storage/web-receipt-store');
+
+  if (local && isIdbReceiptUri(local) && !input.receiptKey) {
+    const record = await getWebReceipt(local);
+    if (!record) {
+      throw new Error(
+        'Local receipt is missing. Re-attach the receipt, then download after it uploads.'
+      );
+    }
+    const bytes = new Uint8Array(await record.blob.arrayBuffer());
+    return { bytes, ...sniffReceiptFormat(bytes) };
+  }
+
   const nativeLocal =
     Platform.OS !== 'web' &&
     !!local &&
     (local.startsWith('file:') || local.startsWith('content:'));
-  // On web, persisted blob: URLs die after refresh — prefer receiptKey when present.
+  // On web, ephemeral blob: URLs die after refresh — prefer receiptKey when present.
   const webSessionBlob =
     Platform.OS === 'web' && !!local?.startsWith('blob:') && !input.receiptKey;
 
@@ -829,7 +842,7 @@ export async function fetchReceiptPayload(input: {
         return { bytes, ...sniffed };
       } catch {
         throw new Error(
-          'Receipt is still uploading (or the local copy expired). Wait for “Receipt upload will retry” to clear, then download again.'
+          'Receipt file expired in this browser tab. Re-attach the receipt so it can upload, then download.'
         );
       }
     }

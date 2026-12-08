@@ -238,22 +238,28 @@ export function TripProvider({ children }: { children: ReactNode }) {
         throw new Error('Sign in required to add an expense');
       }
       const now = new Date().toISOString();
+      const expenseId = createId();
+      const sourceReceipt =
+        expenseInput.localReceiptUri ?? expenseInput.receiptUri ?? null;
+      const localReceiptUri = sourceReceipt
+        ? await persistReceiptLocally(sourceReceipt, userId, expenseId)
+        : null;
       const expense: Expense = {
-        id: createId(),
+        id: expenseId,
         type: expenseInput.type,
         date: expenseInput.date,
         amount: expenseInput.amount,
         currency: normalizeCurrency(expenseInput.currency, profileCurrency),
         description: expenseInput.description,
         details: expenseInput.details ?? {},
-        receiptUri: expenseInput.receiptUri,
-        localReceiptUri: expenseInput.localReceiptUri ?? expenseInput.receiptUri,
+        receiptUri: localReceiptUri ?? expenseInput.receiptUri,
+        localReceiptUri,
         receiptKey: expenseInput.receiptKey ?? null,
         receiptStatus: expenseInput.receiptStatus,
         receiptDetectedAmount: expenseInput.receiptDetectedAmount ?? null,
         receiptUploadStatus: expenseInput.receiptKey
           ? 'synced'
-          : expenseInput.localReceiptUri || expenseInput.receiptUri
+          : localReceiptUri
             ? 'pending'
             : 'synced',
         syncStatus: 'pending',

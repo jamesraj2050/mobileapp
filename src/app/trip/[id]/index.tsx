@@ -299,9 +299,15 @@ export default function TripExpensesScreen() {
                         expense.description
                       ) || meta.label}
                     </Text>
-                    {expense.receiptUploadStatus === 'pending' ||
-                    expense.receiptUploadStatus === 'failed' ||
-                    expense.receiptUploadStatus === 'syncing' ? (
+                    {expense.receiptStatus === 'missing' &&
+                    !expense.receiptKey &&
+                    expense.receiptUploadStatus === 'failed' ? (
+                      <Text style={{ color: '#C47F00', fontSize: 12, marginTop: 2 }}>
+                        Receipt file lost — edit/re-add to attach again
+                      </Text>
+                    ) : expense.receiptUploadStatus === 'pending' ||
+                      expense.receiptUploadStatus === 'failed' ||
+                      expense.receiptUploadStatus === 'syncing' ? (
                       <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
                         {expense.receiptUploadStatus === 'syncing'
                           ? 'Uploading receipt…'
