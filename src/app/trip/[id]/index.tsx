@@ -1,4 +1,6 @@
+import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useEffect, useState } from 'react';
@@ -23,18 +25,41 @@ import { Brand, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
-import { fetchReceiptPayload, resolveReceiptViewUri } from '@/services/api';
-import { loadLocalTrips, receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
+import { fetchReceiptPayload, normalizeReceiptMime, resolveReceiptViewUri } from '@/services/api';
+import {
+  loadLocalTrips,
+  receiptCounts,
+  tripTotalsByCurrency,
+  updateLocalExpense,
+} from '@/storage/local-store';
+import { getWebReceipt, isIdbReceiptUri } from '@/storage/web-receipt-store';
 import type { Expense, Trip } from '@/types/expense';
 import { formatCurrency } from '@/utils/currency';
 import { formatDateShort, syncGlyph } from '@/utils/format';
 import { downloadBytesInBrowser } from '@/utils/receipt-download';
 import { isTripLocked } from '@/utils/trip-lock';
+import { showUserAlert } from '@/utils/user-alert';
+
+async function localReceiptReadable(uri: string | null | undefined): Promise<boolean> {
+  if (!uri) return false;
+  if (isIdbReceiptUri(uri)) {
+    return Boolean(await getWebReceipt(uri));
+  }
+  if (uri.startsWith('blob:')) {
+    try {
+      const response = await fetch(uri);
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
 
 export default function TripExpensesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { session } = useAuth();
-  const { deleteExpense, getTrip, refresh } = useTrips();
+  const { deleteExpense, getTrip, refresh, replaceExpenseReceipt, syncNow } = useTrips();
   const fromContext = getTrip(id);
   const [fallbackTrip, setFallbackTrip] = useState<Trip | null>(null);
   const [loadingFallback, setLoadingFallback] = useState(true);
@@ -45,6 +70,7 @@ export default function TripExpensesScreen() {
   } | null>(null);
   const [openingReceipt, setOpeningReceipt] = useState(false);
   const [downloadingReceiptId, setDownloadingReceiptId] = useState<string | null>(null);
+  const [reattachingReceiptId, setReattachingReceiptId] = useState<string | null>(null);
   const [deletingExpenseId, setDeletingExpenseId] = useState<string | null>(null);
   const router = useRouter();
   const colors = useTheme();
@@ -107,11 +133,53 @@ export default function TripExpensesScreen() {
   const locked = isTripLocked(trip);
   const title = trip.name || `${trip.from} → ${trip.to}`;
 
-  const hasReceipt = (expense: Expense) =>
-    Boolean(expense.localReceiptUri || expense.receiptUri || expense.receiptKey);
+  const hasCloudReceipt = (expense: Expense) => Boolean(expense.receiptKey);
+  const needsReceiptReattach = (expense: Expense) =>
+    !expense.receiptKey &&
+    (expense.receiptUploadStatus === 'failed' ||
+      expense.receiptStatus === 'missing' ||
+      !expense.localReceiptUri);
+
+  const canDownloadReceipt = (expense: Expense) =>
+    Boolean(expense.receiptKey) ||
+    Boolean(expense.localReceiptUri && !expense.localReceiptUri.startsWith('blob:'));
+
+  // Clear dead web blob: URIs that can never upload/download after refresh.
+  useEffect(() => {
+    if (!session?.user?.id || !trip) return;
+    let cancelled = false;
+    void (async () => {
+      let changed = false;
+      for (const expense of trip.expenses) {
+        const local = expense.localReceiptUri || expense.receiptUri;
+        if (!local?.startsWith('blob:') || expense.receiptKey) continue;
+        const ok = await localReceiptReadable(local);
+        if (ok || cancelled) continue;
+        await updateLocalExpense(session.user.id, trip.id, expense.id, {
+          localReceiptUri: null,
+          receiptUri: null,
+          receiptStatus: 'missing',
+          receiptUploadStatus: 'failed',
+        });
+        changed = true;
+      }
+      if (changed && !cancelled) {
+        await refresh();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id, trip, refresh]);
 
   const openReceipt = async (expense: Expense) => {
-    if (!hasReceipt(expense)) return;
+    if (!canDownloadReceipt(expense) && !hasCloudReceipt(expense)) {
+      showUserAlert(
+        'Receipt not available',
+        'This receipt never finished uploading. Tap Re-attach and choose the file again.'
+      );
+      return;
+    }
     setOpeningReceipt(true);
     try {
       const resolved = await resolveReceiptViewUri({
@@ -125,7 +193,7 @@ export default function TripExpensesScreen() {
         if (canOpen || Platform.OS === 'web') {
           await Linking.openURL(resolved.uri);
         } else {
-          Alert.alert('Receipt ready', 'PDF saved. Open it from your files app if needed.');
+          showUserAlert('Receipt ready', 'PDF saved. Open it from your files app if needed.');
         }
         return;
       }
@@ -138,7 +206,7 @@ export default function TripExpensesScreen() {
           expenseTypeMeta(expense.type).label,
       });
     } catch (e) {
-      Alert.alert(
+      showUserAlert(
         'Could not open receipt',
         e instanceof Error ? e.message : 'Receipt is not available yet.'
       );
@@ -148,7 +216,13 @@ export default function TripExpensesScreen() {
   };
 
   const downloadReceipt = async (expense: Expense) => {
-    if (!hasReceipt(expense)) return;
+    if (!canDownloadReceipt(expense)) {
+      showUserAlert(
+        'Cannot download yet',
+        'This receipt is not in the cloud. Tap Re-attach, choose the file, wait for upload to finish, then download.'
+      );
+      return;
+    }
     setDownloadingReceiptId(expense.id);
     try {
       const receiptInput = {
@@ -181,7 +255,7 @@ export default function TripExpensesScreen() {
 
       await Linking.openURL(resolved.uri);
     } catch (e) {
-      Alert.alert(
+      showUserAlert(
         'Could not download receipt',
         e instanceof Error ? e.message : 'Receipt is not available yet.'
       );
@@ -190,12 +264,61 @@ export default function TripExpensesScreen() {
     }
   };
 
+  const reattachReceipt = async (expense: Expense) => {
+    if (locked) return;
+    setReattachingReceiptId(expense.id);
+    try {
+      let uri: string | null = null;
+      let mimeType: string | null = null;
+      if (Platform.OS === 'web') {
+        const picked = await DocumentPicker.getDocumentAsync({
+          type: ['image/*', 'application/pdf'],
+          copyToCacheDirectory: true,
+          multiple: false,
+        });
+        if (picked.canceled || !picked.assets?.[0]) return;
+        uri = picked.assets[0].uri;
+        mimeType = normalizeReceiptMime(picked.assets[0].mimeType, picked.assets[0].name ?? uri);
+      } else {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) {
+          showUserAlert('Photos needed', 'Allow photo library access to re-attach receipts.');
+          return;
+        }
+        const picked = await ImagePicker.launchImageLibraryAsync({
+          quality: 0.8,
+          allowsEditing: false,
+          mediaTypes: ['images'],
+        });
+        if (picked.canceled || !picked.assets?.[0]) return;
+        uri = picked.assets[0].uri;
+        mimeType = picked.assets[0].mimeType ?? 'image/jpeg';
+      }
+      if (!uri) return;
+      await replaceExpenseReceipt({
+        tripId: trip.id,
+        expenseId: expense.id,
+        localUri: uri,
+        mimeType,
+      });
+      await syncNow();
+      showUserAlert('Receipt attached', 'Upload will finish in the background. Then you can download.');
+    } catch (e) {
+      showUserAlert(
+        'Could not re-attach receipt',
+        e instanceof Error ? e.message : 'Please try again.'
+      );
+    } finally {
+      setReattachingReceiptId(null);
+    }
+  };
+
   const removeExpense = async (expense: Expense) => {
     setDeletingExpenseId(expense.id);
     try {
       await deleteExpense(trip.id, expense.id);
     } catch (error) {
-      Alert.alert(
+      showUserAlert(
         'Could not delete expense',
         error instanceof Error ? error.message : 'Please try again.'
       );
@@ -269,7 +392,8 @@ export default function TripExpensesScreen() {
         ) : (
           trip.expenses.map((expense) => {
             const meta = expenseTypeMeta(expense.type);
-            const receiptAvailable = hasReceipt(expense);
+            const downloadable = canDownloadReceipt(expense);
+            const reattach = needsReceiptReattach(expense) || !downloadable;
             return (
               <View key={expense.id} style={styles.expenseRow}>
                 <Pressable
@@ -299,11 +423,9 @@ export default function TripExpensesScreen() {
                         expense.description
                       ) || meta.label}
                     </Text>
-                    {expense.receiptStatus === 'missing' &&
-                    !expense.receiptKey &&
-                    expense.receiptUploadStatus === 'failed' ? (
+                    {reattach && !expense.receiptKey ? (
                       <Text style={{ color: '#C47F00', fontSize: 12, marginTop: 2 }}>
-                        Receipt file lost — edit/re-add to attach again
+                        Receipt not uploaded — tap ↻ to re-attach
                       </Text>
                     ) : expense.receiptUploadStatus === 'pending' ||
                       expense.receiptUploadStatus === 'failed' ||
@@ -323,7 +445,7 @@ export default function TripExpensesScreen() {
                       : formatCurrency(expense.amount, expense.currency)}
                   </Text>
                 </Pressable>
-                {receiptAvailable ? (
+                {downloadable ? (
                   <Pressable
                     onPress={() => void openReceipt(expense)}
                     disabled={openingReceipt}
@@ -349,7 +471,7 @@ export default function TripExpensesScreen() {
                   }}>
                   {syncGlyph(expense.syncStatus)}
                 </Text>
-                {receiptAvailable ? (
+                {downloadable ? (
                   <Pressable
                     onPress={() => void downloadReceipt(expense)}
                     disabled={downloadingReceiptId === expense.id}
@@ -362,6 +484,21 @@ export default function TripExpensesScreen() {
                     ]}>
                     <Text style={styles.receiptDownloadIcon}>
                       {downloadingReceiptId === expense.id ? '…' : '↓'}
+                    </Text>
+                  </Pressable>
+                ) : !locked ? (
+                  <Pressable
+                    onPress={() => void reattachReceipt(expense)}
+                    disabled={reattachingReceiptId === expense.id}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Re-attach receipt"
+                    style={({ pressed }) => [
+                      styles.receiptDownloadBtn,
+                      pressed && styles.receiptDownloadBtnPressed,
+                    ]}>
+                    <Text style={styles.receiptDownloadIcon}>
+                      {reattachingReceiptId === expense.id ? '…' : '↻'}
                     </Text>
                   </Pressable>
                 ) : (

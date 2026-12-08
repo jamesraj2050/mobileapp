@@ -89,14 +89,28 @@ export function downloadBytesInBrowser(
   const copy = Uint8Array.from(bytes);
   const blob = new Blob([copy], { type: sniffed.mimeType });
   const objectUrl = URL.createObjectURL(blob);
+
+  // IE / legacy Edge
+  const nav = globalThis.navigator as Navigator & {
+    msSaveOrOpenBlob?: (blob: Blob, fileName?: string) => boolean;
+  };
+  if (typeof nav.msSaveOrOpenBlob === 'function') {
+    nav.msSaveOrOpenBlob(blob, fileName);
+    return;
+  }
+
   const link = document.createElement('a');
   link.href = objectUrl;
   link.download = fileName;
   link.rel = 'noopener';
+  link.target = '_blank';
   link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
-  link.remove();
+  // Keep the node briefly — some browsers cancel if removed in the same tick.
+  globalThis.setTimeout(() => {
+    link.remove();
+  }, 2_000);
   // Revoking immediately truncates the download in Chrome/Safari (Preview: "damaged" JPEG).
   globalThis.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 }

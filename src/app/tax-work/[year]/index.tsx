@@ -83,7 +83,8 @@ export default function TaxWorkYearScreen() {
         await Linking.openURL(resolved.uri);
       }
     } catch (cause) {
-      Alert.alert(
+      const { showUserAlert } = await import('@/utils/user-alert');
+      showUserAlert(
         'Could not download receipt',
         cause instanceof Error ? cause.message : 'Receipt is not available yet.'
       );
