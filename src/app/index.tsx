@@ -371,8 +371,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   total: {
-    fontSize: 22,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '500',
     marginTop: Spacing.one,
   },
   centered: {
