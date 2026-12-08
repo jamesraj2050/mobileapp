@@ -105,45 +105,6 @@ export default function TripExpensesScreen() {
     };
   }, [fromContext, id, session?.user?.id, refresh]);
 
-  if (!trip && loadingFallback) {
-    return (
-      <Screen>
-        <View style={styles.centered}>
-          <ActivityIndicator />
-        </View>
-      </Screen>
-    );
-  }
-
-  if (!trip) {
-    return (
-      <Screen>
-        <View style={styles.centered}>
-          <Text style={{ color: colors.text }}>Trip not found.</Text>
-          <Pressable onPress={() => router.replace('/')} style={{ marginTop: 16 }}>
-            <Text style={{ color: Brand.primary, fontWeight: '600' }}>Back to My Trips</Text>
-          </Pressable>
-        </View>
-      </Screen>
-    );
-  }
-
-  const totals = tripTotalsByCurrency(trip);
-  const counts = receiptCounts(trip);
-  const locked = isTripLocked(trip);
-  const title = trip.name || `${trip.from} → ${trip.to}`;
-
-  const hasCloudReceipt = (expense: Expense) => Boolean(expense.receiptKey);
-  const needsReceiptReattach = (expense: Expense) =>
-    !expense.receiptKey &&
-    (expense.receiptUploadStatus === 'failed' ||
-      expense.receiptStatus === 'missing' ||
-      !expense.localReceiptUri);
-
-  const canDownloadReceipt = (expense: Expense) =>
-    Boolean(expense.receiptKey) ||
-    Boolean(expense.localReceiptUri && !expense.localReceiptUri.startsWith('blob:'));
-
   // Clear dead web blob: URIs that can never upload/download after refresh.
   useEffect(() => {
     if (!session?.user?.id || !trip) return;
@@ -172,8 +133,46 @@ export default function TripExpensesScreen() {
     };
   }, [session?.user?.id, trip, refresh]);
 
+  if (!trip && loadingFallback) {
+    return (
+      <Screen>
+        <View style={styles.centered}>
+          <ActivityIndicator />
+        </View>
+      </Screen>
+    );
+  }
+
+  if (!trip) {
+    return (
+      <Screen>
+        <View style={styles.centered}>
+          <Text style={{ color: colors.text }}>Trip not found.</Text>
+          <Pressable onPress={() => router.replace('/')} style={{ marginTop: 16 }}>
+            <Text style={{ color: Brand.primary, fontWeight: '600' }}>Back to My Trips</Text>
+          </Pressable>
+        </View>
+      </Screen>
+    );
+  }
+
+  const totals = tripTotalsByCurrency(trip);
+  const counts = receiptCounts(trip);
+  const locked = isTripLocked(trip);
+  const title = trip.name || `${trip.from} → ${trip.to}`;
+
+  const needsReceiptReattach = (expense: Expense) =>
+    !expense.receiptKey &&
+    (expense.receiptUploadStatus === 'failed' ||
+      expense.receiptStatus === 'missing' ||
+      !expense.localReceiptUri);
+
+  const canDownloadReceipt = (expense: Expense) =>
+    Boolean(expense.receiptKey) ||
+    Boolean(expense.localReceiptUri && !expense.localReceiptUri.startsWith('blob:'));
+
   const openReceipt = async (expense: Expense) => {
-    if (!canDownloadReceipt(expense) && !hasCloudReceipt(expense)) {
+    if (!canDownloadReceipt(expense)) {
       showUserAlert(
         'Receipt not available',
         'This receipt never finished uploading. Tap Re-attach and choose the file again.'
