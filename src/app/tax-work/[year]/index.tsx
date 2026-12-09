@@ -232,7 +232,7 @@ const styles = StyleSheet.create({
   total: { alignItems: 'flex-end' },
   summaryLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
   summaryValue: { fontSize: 23, fontWeight: '800', marginTop: Spacing.one },
-  currencyTotal: { fontSize: 17, fontWeight: '800', marginTop: Spacing.one },
+  currencyTotal: { fontSize: 14, fontWeight: '500', marginTop: Spacing.one },
   tableScroll: { paddingTop: Spacing.four },
   table: {},
   columnHeader: {
@@ -256,7 +256,7 @@ const styles = StyleSheet.create({
   date: { width: 92, fontSize: 12 },
   type: { width: 100, paddingRight: Spacing.two, fontSize: 13, fontWeight: '700' },
   description: { flex: 1, paddingRight: Spacing.two, fontSize: 13, fontWeight: '700' },
-  amount: { width: 130, textAlign: 'right', fontSize: 14, fontWeight: '700' },
+  amount: { width: 130, textAlign: 'right', fontSize: 13, fontWeight: '500' },
   viewButton: {
     width: 60,
     paddingVertical: 7,
