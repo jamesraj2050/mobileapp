@@ -235,10 +235,16 @@ export default function TripExpensesScreen() {
         const expenseType = expenseTypeMeta(expense.type)
           .label.replace(/[^a-zA-Z0-9]+/g, '-')
           .replace(/^-|-$/g, '');
-        downloadBytesInBrowser(
+        const saved = await downloadBytesInBrowser(
           payload.bytes,
           `${expenseType}-${expense.date}-${expense.id.slice(0, 8)}`,
           payload
+        );
+        showUserAlert(
+          'Receipt downloaded',
+          saved.sniffed.isPdf
+            ? `Saved as ${saved.fileName}. Open it with Preview or a PDF reader (not as a photo).`
+            : `Saved as ${saved.fileName}.`
         );
         return;
       }
@@ -254,10 +260,9 @@ export default function TripExpensesScreen() {
 
       await Linking.openURL(resolved.uri);
     } catch (e) {
-      showUserAlert(
-        'Could not download receipt',
-        e instanceof Error ? e.message : 'Receipt is not available yet.'
-      );
+      const message = e instanceof Error ? e.message : 'Receipt is not available yet.';
+      if (message === 'Download cancelled') return;
+      showUserAlert('Could not download receipt', message);
     } finally {
       setDownloadingReceiptId(null);
     }

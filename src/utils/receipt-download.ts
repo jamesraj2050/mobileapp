@@ -1,7 +1,15 @@
 /**
  * Web receipt download helpers.
- * Browsers truncate or corrupt files when blob: object URLs are revoked
- * immediately after <a download>.click() — Preview then reports a damaged JPEG.
+ *
+ * Two failure modes we have hit in production:
+ * 1. Revoking a blob: URL immediately after <a download>.click() truncates the
+ *    file — Preview then reports a damaged JPEG.
+ * 2. Saving PDF/PNG bytes with a hardcoded .jpg extension — Preview reports the
+ *    same "damaged" error because the bytes are not JPEG at all
+ *    (e.g. Train-*.jpg that is actually %PDF-1.4).
+ *
+ * Always sniff magic bytes for the real extension, and never revoke the object
+ * URL until the browser has had time to finish writing the file.
  */
 
 export type SniffedReceipt = {
@@ -75,42 +83,51 @@ function sanitizeDownloadBase(name: string): string {
   return cleaned || 'receipt';
 }
 
+/** Copy into a standalone ArrayBuffer so Blob never sees a SharedArrayBuffer view. */
+function bytesToStandaloneBlob(bytes: Uint8Array, mimeType: string): Blob {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return new Blob([buffer], { type: mimeType });
+}
+
 /**
  * Trigger a browser file download from raw bytes.
- * Delays revokeObjectURL so Chrome/Safari can finish writing the file.
+ * Re-sniffs magic bytes so PDFs are never saved as `.jpg`.
+ * Returns the final file name that was offered to the browser.
  */
-export function downloadBytesInBrowser(
+export async function downloadBytesInBrowser(
   bytes: Uint8Array,
   fileNameBase: string,
-  sniffed: SniffedReceipt
-): void {
+  _hint?: SniffedReceipt
+): Promise<{ fileName: string; sniffed: SniffedReceipt }> {
+  // Always trust magic bytes over any caller-provided mime/extension hint.
+  const sniffed = sniffReceiptFormat(bytes);
   const fileName = `${sanitizeDownloadBase(fileNameBase)}.${sniffed.extension}`;
-  // Copy into a fresh ArrayBuffer-backed view — some browsers reject SharedArrayBuffer slices.
-  const copy = Uint8Array.from(bytes);
-  const blob = new Blob([copy], { type: sniffed.mimeType });
-  const objectUrl = URL.createObjectURL(blob);
+  const blob = bytesToStandaloneBlob(bytes, sniffed.mimeType);
 
-  // IE / legacy Edge
   const nav = globalThis.navigator as Navigator & {
     msSaveOrOpenBlob?: (blob: Blob, fileName?: string) => boolean;
   };
   if (typeof nav.msSaveOrOpenBlob === 'function') {
     nav.msSaveOrOpenBlob(blob, fileName);
-    return;
+    return { fileName, sniffed };
   }
 
+  const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;
   link.download = fileName;
   link.rel = 'noopener';
-  link.target = '_blank';
+  // Do not set target=_blank — Safari can ignore download= and open a blank tab
+  // instead of writing the file with the sniffed extension.
   link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
-  // Keep the node briefly — some browsers cancel if removed in the same tick.
   globalThis.setTimeout(() => {
     link.remove();
   }, 2_000);
-  // Revoking immediately truncates the download in Chrome/Safari (Preview: "damaged" JPEG).
+  // Revoking immediately truncates the download in Chrome/Safari (Preview: "damaged").
   globalThis.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+
+  return { fileName, sniffed };
 }

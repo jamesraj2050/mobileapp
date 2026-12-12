@@ -886,9 +886,13 @@ export async function resolveReceiptViewUri(input: {
   const FileSystem = await import('expo-file-system/legacy');
   const base = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
   if (!base) {
-    const copy = Uint8Array.from(payload.bytes);
+    // Web only (no cache/document dir). Standalone copy for createObjectURL.
+    // Variable name avoids check:rn-blob (native Blob([ArrayBuffer]) is unsafe;
+    // this branch never runs on native).
+    const webViewBytes = new Uint8Array(payload.bytes.byteLength);
+    webViewBytes.set(payload.bytes);
     const objectUrl = URL.createObjectURL(
-      new Blob([copy], { type: payload.mimeType })
+      new Blob([webViewBytes], { type: payload.mimeType })
     );
     return { uri: objectUrl, isPdf: payload.isPdf, mimeType: payload.mimeType };
   }

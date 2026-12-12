@@ -314,7 +314,7 @@ const styles = StyleSheet.create({
   count: { marginTop: Spacing.one, fontSize: 14 },
   totalBlock: { alignItems: 'flex-end' },
   totalLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6 },
-  total: { marginTop: Spacing.one, fontSize: 19, fontWeight: '700' },
+  total: { marginTop: Spacing.one, fontSize: 15, fontWeight: '500' },
   deletedToggle: {
     borderWidth: 1,
     borderRadius: 12,
