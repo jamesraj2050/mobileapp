@@ -16,12 +16,14 @@ import { Platform } from 'react-native';
 import {
   clearAuthSession,
   loadAuthSession,
+  saveAuthSession,
   subscribeAuthSession,
 } from '@/auth/session';
 import {
   ApiError,
   createApplicationSession,
   deleteCurrentUserAccount,
+  fetchCurrentUser,
   requestEmailLoginOtp,
   requestEmailRegistration,
   revokeApplicationSession,
@@ -253,6 +255,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!cancelled) {
         setSession(existing);
         setReady(true);
+      }
+      if (existing) {
+        try {
+          const profile = await fetchCurrentUser();
+          const latest = await loadAuthSession();
+          if (!cancelled && latest) {
+            await saveAuthSession({ ...latest, user: { ...latest.user, ...profile } });
+          }
+        } catch {
+          // Keep the cached session if the profile refresh fails.
+        }
       }
     })();
     const unsubscribe = subscribeAuthSession((next) => {

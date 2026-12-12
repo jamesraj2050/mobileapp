@@ -38,7 +38,7 @@ import {
   toFriendlyExtractHint,
 } from '@/utils/extraction-hint';
 import type { ExpenseType, TaxWorkOtherType } from '@/types/expense';
-import { deviceCurrency, normalizeCurrency } from '@/utils/currency';
+import { normalizeCurrency, preferredCurrency, type CurrencyCode } from '@/utils/currency';
 import { formatPlaceName, parseDateInput, todayIso } from '@/utils/format';
 
 export default function CaptureTaxWorkReceiptScreen() {
@@ -56,8 +56,8 @@ export default function CaptureTaxWorkReceiptScreen() {
   const [otherDescription, setOtherDescription] = useState('');
   const [date, setDate] = useState(todayIso());
   const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState(() =>
-    normalizeCurrency(session?.user.defaultCurrency, deviceCurrency())
+  const [currency, setCurrency] = useState<CurrencyCode | ''>(
+    () => preferredCurrency(session?.user.defaultCurrency) ?? ''
   );
   const [detectedAmount, setDetectedAmount] = useState<number | null>(null);
   const [receiptUri, setReceiptUri] = useState<string | null>(null);
@@ -134,17 +134,14 @@ export default function CaptureTaxWorkReceiptScreen() {
         filled.push('amount');
         const nextCurrency = normalizeCurrency(
           extraction.currency,
-          session?.user.defaultCurrency ?? deviceCurrency()
+          session?.user.defaultCurrency
         );
-        setCurrency(nextCurrency);
+        if (nextCurrency) setCurrency(nextCurrency);
         if (extraction.currency) filled.push('currency');
       }
       const nextCurrency =
         extraction.amount != null
-          ? normalizeCurrency(
-              extraction.currency,
-              session?.user.defaultCurrency ?? deviceCurrency()
-            )
+          ? normalizeCurrency(extraction.currency, session?.user.defaultCurrency) ?? currency
           : currency;
       await updateExpense(expenseId, {
         type: detectedType,
@@ -330,6 +327,10 @@ export default function CaptureTaxWorkReceiptScreen() {
     }
     if (!description.trim()) {
       Alert.alert('Description required', 'Enter a short description for this expense.');
+      return;
+    }
+    if (!currency) {
+      Alert.alert('Currency required', 'Select the currency for this receipt.');
       return;
     }
     if (type === 'other' && otherType === 'custom' && !otherDescription.trim()) {

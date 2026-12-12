@@ -15,6 +15,7 @@ import {
 import { BrandStrip } from '@/components/brand-strip';
 import { PrimaryButton, Screen, SecondaryButton } from '@/components/ui-kit';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { useAuth } from '@/context/auth-context';
 import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
@@ -22,13 +23,14 @@ import {
   buildExpenseStatementHtml,
   expenseStatementFileName,
 } from '@/utils/expense-statement';
-import { formatCurrency } from '@/utils/currency';
+import { formatCurrency, formatEmptyTotal } from '@/utils/currency';
 import { formatDateRange } from '@/utils/format';
 import { printHtmlAsPdfOnWeb } from '@/utils/report-web';
 import { isTripLocked } from '@/utils/trip-lock';
 
 export default function ReviewTripScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { session } = useAuth();
   const { getTrip, lockTrip, unlockTrip } = useTrips();
   const trip = getTrip(id);
   const router = useRouter();
@@ -49,10 +51,10 @@ export default function ReviewTripScreen() {
     );
   }
 
-  const totals = tripTotalsByCurrency(trip);
+  const totals = tripTotalsByCurrency(trip, session?.user.defaultCurrency);
   const counts = receiptCounts(trip);
 
-  const statementHtml = () => buildExpenseStatementHtml(trip);
+  const statementHtml = () => buildExpenseStatementHtml(trip, session?.user.defaultCurrency);
 
   const ensureStatementPdf = async (): Promise<string> => {
     if (statementUri) return statementUri;
@@ -162,7 +164,9 @@ export default function ReviewTripScreen() {
             Total expenses
           </Text>
           {totals.length === 0 ? (
-            <Text style={[styles.total, { color: colors.text }]}>{formatCurrency(0, 'USD')}</Text>
+            <Text style={[styles.total, { color: colors.text }]}>
+              {formatEmptyTotal(session?.user.defaultCurrency)}
+            </Text>
           ) : (
             totals.map(([currency, amount]) => (
               <Text key={currency} style={[styles.total, { color: colors.text }]}>

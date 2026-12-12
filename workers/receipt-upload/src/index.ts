@@ -75,6 +75,22 @@ function requestCountry(request: Request): string | null {
   return request.headers.get('CF-IPCountry');
 }
 
+type LocaleHints = { localeCountry?: string | null; localeCurrency?: string | null };
+
+async function readLocaleHints(request: Request): Promise<LocaleHints> {
+  const contentType = request.headers.get('Content-Type') ?? '';
+  if (!contentType.toLowerCase().includes('application/json')) return {};
+  try {
+    const body = (await request.clone().json()) as LocaleHints;
+    return {
+      localeCountry: body.localeCountry,
+      localeCurrency: body.localeCurrency,
+    };
+  } catch {
+    return {};
+  }
+}
+
 async function finalizeAuthUser(
   env: Env,
   request: Request,
@@ -160,7 +176,7 @@ function mapExpense(row: Record<string, SqlValue>) {
     amount: Number(row.amount),
     currency:
       row.currency == null || String(row.currency).trim() === ''
-        ? 'USD'
+        ? ''
         : String(row.currency).toUpperCase(),
     description: String(row.description ?? ''),
     details,
@@ -346,7 +362,10 @@ function mapTaxWorkExpense(row: Record<string, SqlValue>) {
     date: String(row.date),
     amount: Number(row.amount),
     description: String(row.description ?? ''),
-    currency: String(row.currency ?? 'USD'),
+    currency:
+      row.currency == null || String(row.currency).trim() === ''
+        ? ''
+        : String(row.currency).toUpperCase(),
     details: {},
     receiptUri: row.receipt_uri == null ? null : String(row.receipt_uri),
     receiptKey: row.receipt_key == null ? null : String(row.receipt_key),
@@ -473,7 +492,7 @@ async function upsertTaxWorkExpense(
   const existing = await execute(
     env.TURSO_DATABASE_URL,
     env.TURSO_AUTH_TOKEN,
-    `SELECT user_id FROM tax_work_expenses WHERE id = ? LIMIT 1`,
+    `SELECT user_id, currency FROM tax_work_expenses WHERE id = ? LIMIT 1`,
     [expense.id]
   );
   if (existing.rows[0] && String(existing.rows[0].user_id) !== userId) {
@@ -493,7 +512,9 @@ async function upsertTaxWorkExpense(
       [
         expense.type,
         expense.description?.trim() ?? '',
-        expense.currency ?? 'USD',
+        normalizeCurrencyCode(expense.currency) ??
+          (String(existing.rows[0].currency ?? '').trim() ||
+            (await resolveExpenseCurrency(env, userId, null))),
         expense.type === 'other' ? expense.otherType ?? null : null,
         expense.type === 'other' ? expense.otherDescription?.trim() ?? '' : '',
         expense.date,
@@ -523,7 +544,7 @@ async function upsertTaxWorkExpense(
       userId,
       expense.type,
       expense.description?.trim() ?? '',
-      expense.currency ?? 'USD',
+      await resolveExpenseCurrency(env, userId, expense.currency),
       expense.type === 'other' ? expense.otherType ?? null : null,
       expense.type === 'other' ? expense.otherDescription?.trim() ?? '' : '',
       expense.date,
@@ -600,11 +621,7 @@ async function resolveExpenseCurrency(
   const fromPayload = normalizeCurrencyCode(currency);
   if (fromPayload) return fromPayload;
   const user = await loadUserById(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN, userId);
-  return (
-    normalizeCurrencyCode(user?.defaultCurrency) ??
-    normalizeCurrencyCode(null, 'USD') ??
-    'USD'
-  );
+  return normalizeCurrencyCode(user?.defaultCurrency) ?? '';
 }
 
 async function upsertExpense(env: Env, userId: string, expense: SyncExpenseInput): Promise<void> {
@@ -829,7 +846,7 @@ export default {
           env.TURSO_AUTH_TOKEN,
           claims
         );
-        user = await finalizeAuthUser(env, request, user);
+        user = await finalizeAuthUser(env, request, user, await readLocaleHints(request));
         const tokens = await createAppSession(
           env.TURSO_DATABASE_URL,
           env.TURSO_AUTH_TOKEN,
@@ -875,7 +892,10 @@ export default {
           challengeId: body.challengeId,
           otp: body.otp,
         });
-        user = await finalizeAuthUser(env, request, user);
+        user = await finalizeAuthUser(env, request, user, {
+          localeCountry: (body as { localeCountry?: string }).localeCountry,
+          localeCurrency: (body as { localeCurrency?: string }).localeCurrency,
+        });
         const tokens = await createAppSession(
           env.TURSO_DATABASE_URL,
           env.TURSO_AUTH_TOKEN,
@@ -899,7 +919,10 @@ export default {
           password: body.password,
           requestIp: request.headers.get('CF-Connecting-IP') ?? '',
         });
-        user = await finalizeAuthUser(env, request, user);
+        user = await finalizeAuthUser(env, request, user, {
+          localeCountry: (body as { localeCountry?: string }).localeCountry,
+          localeCurrency: (body as { localeCurrency?: string }).localeCurrency,
+        });
         const tokens = await createAppSession(
           env.TURSO_DATABASE_URL,
           env.TURSO_AUTH_TOKEN,
@@ -960,16 +983,24 @@ export default {
       if (request.method === 'POST' && path === '/auth/refresh') {
         requireTurso(env);
         await ensureSchema(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN);
-        const body = (await request.json()) as { refreshToken?: string };
+        const body = (await request.json()) as {
+          refreshToken?: string;
+          localeCountry?: string;
+          localeCurrency?: string;
+        };
         if (!body.refreshToken) return errorResponse(401, 'Missing refresh token');
         const refreshed = await refreshAppSession(
           env.TURSO_DATABASE_URL,
           env.TURSO_AUTH_TOKEN,
           body.refreshToken
         );
+        const user = await finalizeAuthUser(env, request, refreshed.user, {
+          localeCountry: body.localeCountry,
+          localeCurrency: body.localeCurrency,
+        });
         return json({
           ...refreshed.tokens,
-          user: serializeUser(refreshed.user),
+          user: serializeUser(user),
         });
       }
 
@@ -991,7 +1022,11 @@ export default {
       const user = await authenticate(request, env);
 
       if (request.method === 'GET' && path === '/me') {
-        return json(serializeUser(user));
+        const seeded = await finalizeAuthUser(env, request, user, {
+          localeCountry: url.searchParams.get('localeCountry'),
+          localeCurrency: url.searchParams.get('localeCurrency'),
+        });
+        return json(serializeUser(seeded));
       }
 
       if (request.method === 'PATCH' && path === '/me') {
@@ -1295,7 +1330,7 @@ export default {
             id: expenseId,
             type: body.type ?? String(existing.type),
             description: body.description ?? String(existing.description ?? ''),
-            currency: body.currency ?? String(existing.currency ?? 'USD'),
+            currency: body.currency ?? String(existing.currency ?? ''),
             otherType:
               body.otherType === undefined
                 ? existing.other_type == null

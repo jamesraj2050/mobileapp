@@ -26,7 +26,7 @@ import {
   updateLocalTripStatus,
 } from '@/storage/local-store';
 import type { Expense, ExpenseType, Trip } from '@/types/expense';
-import { normalizeCurrency } from '@/utils/currency';
+import { preferredCurrency } from '@/utils/currency';
 import { createId, formatPlaceName, todayIso } from '@/utils/format';
 
 type TripContextValue = {
@@ -97,7 +97,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const loadedUserId = useRef<string | null>(null);
 
-  const profileCurrency = session?.user?.defaultCurrency ?? null;
+  const profileCurrency = preferredCurrency(session?.user?.defaultCurrency);
 
   const syncNow = useCallback(async () => {
     if (!userId) return;
@@ -213,7 +213,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
         createdAt: now,
         updatedAt: now,
       };
-      const next = await insertLocalTrip(userId, trip);
+      const next = await insertLocalTrip(userId, trip, profileCurrency);
       setTrips(next);
       // Defer sync so navigation can mount with the new trip already in state/disk
       setTimeout(() => {
@@ -221,7 +221,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       }, 750);
       return trip;
     },
-    [userId, syncNow]
+    [userId, syncNow, profileCurrency]
   );
 
   const addExpense = useCallback(
@@ -257,7 +257,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
         type: expenseInput.type,
         date: expenseInput.date,
         amount: expenseInput.amount,
-        currency: normalizeCurrency(expenseInput.currency, profileCurrency),
+        currency: expenseInput.currency || profileCurrency || '',
         description: expenseInput.description,
         details: expenseInput.details ?? {},
         receiptUri: localReceiptUri ?? expenseInput.receiptUri,
@@ -274,7 +274,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
         createdAt: now,
         updatedAt: now,
       };
-      const next = await insertLocalExpense(userId, tripId, expense);
+      const next = await insertLocalExpense(userId, tripId, expense, profileCurrency);
       setTrips(next);
       void syncNow();
       return expense;
@@ -303,7 +303,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
         type: input.type ?? 'other',
         date: todayIso(),
         amount: input.amount,
-        currency: normalizeCurrency(input.currency, profileCurrency),
+        currency: input.currency || profileCurrency || '',
         description: input.description ?? '',
         details: {},
         receiptUri: localPath,
@@ -316,7 +316,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
         createdAt: now,
         updatedAt: now,
       };
-      const next = await insertLocalExpense(userId, input.tripId, expense);
+      const next = await insertLocalExpense(userId, input.tripId, expense, profileCurrency);
       setTrips(next);
       void syncNow();
       return expense;
@@ -338,10 +338,10 @@ export function TripProvider({ children }: { children: ReactNode }) {
           throw error;
         }
       }
-      const next = await deleteLocalExpense(userId, tripId, expenseId);
+      const next = await deleteLocalExpense(userId, tripId, expenseId, profileCurrency);
       setTrips(next);
     },
-    [userId, syncNow]
+    [userId, syncNow, profileCurrency]
   );
 
   const replaceExpenseReceipt = useCallback(
@@ -367,11 +367,11 @@ export function TripProvider({ children }: { children: ReactNode }) {
         receiptStatus: 'attached',
         receiptUploadStatus: 'pending',
         syncStatus: 'pending',
-      });
+      }, profileCurrency);
       setTrips(next);
       void syncNow();
     },
-    [userId, syncNow]
+    [userId, syncNow, profileCurrency]
   );
 
   const lockTrip = useCallback(
@@ -380,11 +380,11 @@ export function TripProvider({ children }: { children: ReactNode }) {
         throw new Error('Sign in required');
       }
       // Persist as `finished` so v22/v23 clients keep recognising a closed trip.
-      const next = await updateLocalTripStatus(userId, tripId, 'finished');
+      const next = await updateLocalTripStatus(userId, tripId, 'finished', profileCurrency);
       setTrips(next);
       void syncNow();
     },
-    [userId, syncNow]
+    [userId, syncNow, profileCurrency]
   );
 
   const unlockTrip = useCallback(
@@ -392,11 +392,11 @@ export function TripProvider({ children }: { children: ReactNode }) {
       if (!userId) {
         throw new Error('Sign in required');
       }
-      const next = await updateLocalTripStatus(userId, tripId, 'active');
+      const next = await updateLocalTripStatus(userId, tripId, 'active', profileCurrency);
       setTrips(next);
       void syncNow();
     },
-    [userId, syncNow]
+    [userId, syncNow, profileCurrency]
   );
 
   const deleteTrip = useCallback(
@@ -415,10 +415,10 @@ export function TripProvider({ children }: { children: ReactNode }) {
           throw error;
         }
       }
-      const next = await deleteLocalTrip(userId, tripId);
+      const next = await deleteLocalTrip(userId, tripId, profileCurrency);
       setTrips(next);
     },
-    [userId, syncNow]
+    [userId, syncNow, profileCurrency]
   );
 
   const refresh = useCallback(async () => {

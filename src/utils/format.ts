@@ -46,10 +46,6 @@ export function formatDateRange(startIso: string, endIso: string): string {
   return `${formatDate(startIso)} – ${formatDate(endIso)}`;
 }
 
-export function formatMoney(amount: number): string {
-  return `$${amount.toFixed(2)}`;
-}
-
 export function todayIso(): string {
   const now = new Date();
   const y = now.getFullYear();

@@ -31,6 +31,7 @@ import {
   upsertLocalTaxWorkExpense,
 } from '@/storage/tax-work-store';
 import type { ExpenseType, TaxWorkExpense, TaxWorkOtherType } from '@/types/expense';
+import { preferredCurrency } from '@/utils/currency';
 import { createId } from '@/utils/format';
 
 type CreateTaxWorkExpenseInput = {
@@ -66,6 +67,7 @@ const TaxWorkContext = createContext<TaxWorkContextValue | null>(null);
 export function TaxWorkProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
   const userId = session?.user.id ?? null;
+  const profileCurrency = preferredCurrency(session?.user.defaultCurrency);
   const [expenses, setExpenses] = useState<TaxWorkExpense[]>([]);
   const [hiddenYears, setHiddenYears] = useState<number[]>([]);
   const [ready, setReady] = useState(false);
@@ -81,7 +83,7 @@ export function TaxWorkProvider({ children }: { children: ReactNode }) {
       const remoteHiddenYears = await fetchHiddenTaxWorkYears();
       await saveLocalHiddenTaxWorkYears(userId, remoteHiddenYears);
       if (loadedUserId.current === userId) {
-        setExpenses(await loadLocalTaxWorkExpenses(userId));
+        setExpenses(await loadLocalTaxWorkExpenses(userId, profileCurrency));
         setHiddenYears(remoteHiddenYears);
         setError(null);
       }
@@ -90,7 +92,7 @@ export function TaxWorkProvider({ children }: { children: ReactNode }) {
     } finally {
       setSyncing(false);
     }
-  }, [userId]);
+  }, [profileCurrency, userId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -108,7 +110,7 @@ export function TaxWorkProvider({ children }: { children: ReactNode }) {
       }
       loadedUserId.current = userId;
       const [local, localHiddenYears] = await Promise.all([
-        loadLocalTaxWorkExpenses(userId),
+        loadLocalTaxWorkExpenses(userId, profileCurrency),
         loadLocalHiddenTaxWorkYears(userId),
       ]);
       if (!cancelled) {
@@ -125,7 +127,7 @@ export function TaxWorkProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [profileCurrency, userId]);
 
   useEffect(() => {
     if (!userId || !ready || loadedUserId.current !== userId) return;
@@ -167,25 +169,30 @@ export function TaxWorkProvider({ children }: { children: ReactNode }) {
         createdAt: now,
         updatedAt: now,
       };
-      const next = await upsertLocalTaxWorkExpense(userId, expense);
+      const next = await upsertLocalTaxWorkExpense(userId, expense, profileCurrency);
       setExpenses(next);
       void syncNow();
       return expense;
     },
-    [syncNow, userId]
+    [profileCurrency, syncNow, userId]
   );
 
   const updateExpense = useCallback(
     async (id: string, patch: Partial<TaxWorkExpense>) => {
       if (!userId) throw new Error('Sign in required');
-      const next = await updateLocalTaxWorkExpense(userId, id, {
-        ...patch,
-        syncStatus: 'pending',
-      });
+      const next = await updateLocalTaxWorkExpense(
+        userId,
+        id,
+        {
+          ...patch,
+          syncStatus: 'pending',
+        },
+        profileCurrency
+      );
       setExpenses(next);
       void syncNow();
     },
-    [syncNow, userId]
+    [profileCurrency, syncNow, userId]
   );
 
   const deleteExpense = useCallback(
@@ -197,9 +204,9 @@ export function TaxWorkProvider({ children }: { children: ReactNode }) {
       } catch (cause) {
         if (!(cause instanceof ApiError) || cause.status !== 404) throw cause;
       }
-      setExpenses(await deleteLocalTaxWorkExpense(userId, id));
+      setExpenses(await deleteLocalTaxWorkExpense(userId, id, profileCurrency));
     },
-    [syncNow, userId]
+    [profileCurrency, syncNow, userId]
   );
 
   const hideYear = useCallback(
@@ -229,12 +236,12 @@ export function TaxWorkProvider({ children }: { children: ReactNode }) {
       if (!userId) throw new Error('Sign in required');
       await syncNow();
       await permanentlyDeleteRemoteTaxWorkYear(year);
-      setExpenses(await deleteLocalTaxWorkYear(userId, year));
+      setExpenses(await deleteLocalTaxWorkYear(userId, year, profileCurrency));
       const next = hiddenYears.filter((hiddenYear) => hiddenYear !== year);
       setHiddenYears(next);
       await saveLocalHiddenTaxWorkYears(userId, next);
     },
-    [hiddenYears, syncNow, userId]
+    [hiddenYears, profileCurrency, syncNow, userId]
   );
 
   const getExpense = useCallback(

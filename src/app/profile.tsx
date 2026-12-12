@@ -23,7 +23,8 @@ import { countryLabel, countryOptions } from '@/utils/countries';
 import {
   SUPPORTED_CURRENCIES,
   currencyForRegion,
-  normalizeCurrency,
+  detectedDeviceCurrency,
+  supportedCurrency,
   type CurrencyCode,
 } from '@/utils/currency';
 
@@ -52,7 +53,8 @@ export default function ProfileScreen() {
       key={session.user.id}
       initialName={session.user.name ?? ''}
       initialHomeCountry={session.user.homeCountry ?? ''}
-      initialCurrency={normalizeCurrency(session.user.defaultCurrency)}
+      initialCurrency={supportedCurrency(session.user.defaultCurrency)}
+      suggestedCurrency={detectedDeviceCurrency()}
       email={session.user.email ?? ''}
       countries={countries}
       signingIn={signingIn}
@@ -72,6 +74,7 @@ function ProfileForm({
   initialName,
   initialHomeCountry,
   initialCurrency,
+  suggestedCurrency,
   email,
   countries,
   signingIn,
@@ -86,7 +89,8 @@ function ProfileForm({
 }: {
   initialName: string;
   initialHomeCountry: string;
-  initialCurrency: CurrencyCode;
+  initialCurrency: CurrencyCode | null;
+  suggestedCurrency: CurrencyCode | null;
   email: string;
   countries: ReturnType<typeof countryOptions>;
   signingIn: boolean;
@@ -102,7 +106,10 @@ function ProfileForm({
   const colors = useTheme();
   const [name, setName] = useState(initialName);
   const [homeCountry, setHomeCountry] = useState(initialHomeCountry);
-  const [defaultCurrency, setDefaultCurrency] = useState(initialCurrency);
+  const [defaultCurrency, setDefaultCurrency] = useState<CurrencyCode | ''>(
+    initialCurrency ?? suggestedCurrency ?? ''
+  );
+  const [currencyConfirmed, setCurrencyConfirmed] = useState(Boolean(initialCurrency));
   const [saving, setSaving] = useState(false);
   const [countryOpen, setCountryOpen] = useState(false);
   const [currencyOpen, setCurrencyOpen] = useState(false);
@@ -114,7 +121,7 @@ function ProfileForm({
     const profile = await updateProfile({
       name: name.trim(),
       homeCountry: homeCountry || null,
-      defaultCurrency,
+      ...(currencyConfirmed && defaultCurrency ? { defaultCurrency } : {}),
     });
     setSaving(false);
     if (!profile) {
@@ -148,7 +155,10 @@ function ProfileForm({
   const onPickCountry = (code: string) => {
     setHomeCountry(code);
     const mapped = currencyForRegion(code);
-    if (mapped) setDefaultCurrency(mapped);
+    if (mapped) {
+      setDefaultCurrency(mapped);
+      setCurrencyConfirmed(true);
+    }
     setCountryOpen(false);
   };
 
@@ -165,6 +175,9 @@ function ProfileForm({
           <BrandStrip title="Profile" onBack={onBack} onHome={onHome} />
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
             Default currency applies to new receipts. Existing amounts keep their own currency.
+            {!currencyConfirmed
+              ? ' A suggested currency is not saved until you choose one.'
+              : ''}
           </Text>
 
           <FieldLabel>Name</FieldLabel>
@@ -197,7 +210,10 @@ function ProfileForm({
               styles.selector,
               { borderColor: colors.backgroundSelected, backgroundColor: colors.backgroundElement },
             ]}>
-            <Text style={{ color: colors.text }}>{defaultCurrency}</Text>
+            <Text style={{ color: colors.text }}>
+              {defaultCurrency || 'Select currency'}
+              {!currencyConfirmed && defaultCurrency ? ' (suggested)' : ''}
+            </Text>
           </Pressable>
 
           {localError || error ? (
@@ -240,6 +256,7 @@ function ProfileForm({
         labelExtractor={(item) => item}
         onSelect={(item) => {
           setDefaultCurrency(item as CurrencyCode);
+          setCurrencyConfirmed(true);
           setCurrencyOpen(false);
         }}
       />

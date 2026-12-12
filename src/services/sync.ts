@@ -1,3 +1,4 @@
+import { loadAuthSession } from '@/auth/session';
 import { fetchRemoteTrips, postSync, uploadReceiptAuthenticated } from '@/services/api';
 import {
   loadLocalTrips,
@@ -6,6 +7,12 @@ import {
   updateLocalExpense,
 } from '@/storage/local-store';
 import type { Expense, Trip } from '@/types/expense';
+import { preferredCurrency } from '@/utils/currency';
+
+async function sessionFallbackCurrency(): Promise<string | null> {
+  const session = await loadAuthSession();
+  return preferredCurrency(session?.user.defaultCurrency);
+}
 
 let syncInFlightForUser: string | null = null;
 let syncInFlight: Promise<Trip[]> | null = null;
@@ -90,14 +97,14 @@ function mimeFromUri(uri: string): string {
  * Without this, replaceLocalTrips would wipe the new trip → "Trip not found".
  */
 async function reconcileWithDisk(userId: string, working: Trip[]): Promise<Trip[]> {
-  const disk = await loadLocalTrips(userId);
+  const disk = await loadLocalTrips(userId, await sessionFallbackCurrency());
   const workingIds = new Set(working.map((t) => t.id));
   const extras = disk.filter(
     (trip) => !workingIds.has(trip.id) && trip.syncStatus !== 'synced'
   );
 
   const merged = [...extras, ...working];
-  await replaceLocalTrips(userId, merged);
+  await replaceLocalTrips(userId, merged, await sessionFallbackCurrency());
   return merged;
 }
 
@@ -260,7 +267,8 @@ export async function runBackgroundSync(userId: string): Promise<Trip[]> {
 
   syncInFlightForUser = userId;
   syncInFlight = (async () => {
-    let local = await loadLocalTrips(userId);
+    const fallbackCurrency = await sessionFallbackCurrency();
+    let local = await loadLocalTrips(userId, fallbackCurrency);
 
     local = local.map((trip) => ({
       ...trip,
@@ -306,7 +314,7 @@ export async function runBackgroundSync(userId: string): Promise<Trip[]> {
       local = await reconcileWithDisk(userId, local);
       return local;
     } catch {
-      local = (await loadLocalTrips(userId)).map((trip) => ({
+      local = (await loadLocalTrips(userId, fallbackCurrency)).map((trip) => ({
         ...trip,
         syncStatus: trip.syncStatus === 'syncing' ? 'failed' : trip.syncStatus,
         expenses: trip.expenses.map((expense) => ({

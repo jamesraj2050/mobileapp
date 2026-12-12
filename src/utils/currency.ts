@@ -66,45 +66,59 @@ export const REGION_CURRENCY: Record<string, CurrencyCode> = {
   SK: 'EUR',
 };
 
-/** Last-resort when nothing else is known — not AUD. */
-const NEUTRAL_FALLBACK: CurrencyCode = 'USD';
+export function supportedCurrency(value?: string | null): CurrencyCode | null {
+  const code = value?.trim().toUpperCase();
+  if (code && SUPPORTED_CURRENCIES.includes(code as CurrencyCode)) {
+    return code as CurrencyCode;
+  }
+  return null;
+}
 
 export function currencyForRegion(region?: string | null): CurrencyCode | null {
   if (!region) return null;
   return REGION_CURRENCY[region.trim().toUpperCase()] ?? null;
 }
 
-export function normalizeCurrency(
-  value?: string | null,
-  fallback?: string | null
-): CurrencyCode {
-  const code = value?.toUpperCase();
-  if (code && SUPPORTED_CURRENCIES.includes(code as CurrencyCode)) {
-    return code as CurrencyCode;
-  }
-  const fallbackCode = fallback?.toUpperCase();
-  if (fallbackCode && SUPPORTED_CURRENCIES.includes(fallbackCode as CurrencyCode)) {
-    return fallbackCode as CurrencyCode;
-  }
-  return deviceCurrency();
+/**
+ * Currency the device actually reported. Web has no currencyCode, so this
+ * uses the language-tag region when that region maps to a supported currency.
+ * Missing region stays null — never invent USD.
+ */
+export function detectedDeviceCurrency(): CurrencyCode | null {
+  const locale = getLocales()[0];
+  const fromCode = supportedCurrency(locale?.currencyCode);
+  if (fromCode) return fromCode;
+  return currencyForRegion(locale?.regionCode);
 }
 
-export function deviceCurrency(): CurrencyCode {
-  const locale = getLocales()[0];
-  if (locale?.currencyCode) {
-    const code = locale.currencyCode.toUpperCase();
-    if (SUPPORTED_CURRENCIES.includes(code as CurrencyCode)) {
-      return code as CurrencyCode;
-    }
-  }
-  const fromRegion = currencyForRegion(locale?.regionCode);
-  if (fromRegion) return fromRegion;
-  return NEUTRAL_FALLBACK;
+/** @deprecated Prefer detectedDeviceCurrency — null when the device currency is unknown. */
+export function deviceCurrency(): CurrencyCode | null {
+  return detectedDeviceCurrency();
 }
 
 export function deviceRegionCode(): string | null {
   const region = getLocales()[0]?.regionCode?.trim().toUpperCase();
   return region && /^[A-Z]{2}$/.test(region) ? region : null;
+}
+
+/** Locale hints for login. Empty strings mean "unknown", not USD. */
+export function localeLoginHints(): { localeCountry: string; localeCurrency: string } {
+  return {
+    localeCountry: deviceRegionCode() ?? '',
+    localeCurrency: detectedDeviceCurrency() ?? '',
+  };
+}
+
+/** Profile default, else a detected device currency. Null when both are unknown. */
+export function preferredCurrency(profileDefault?: string | null): CurrencyCode | null {
+  return supportedCurrency(profileDefault) ?? detectedDeviceCurrency();
+}
+
+export function normalizeCurrency(
+  value?: string | null,
+  fallback?: string | null
+): CurrencyCode | null {
+  return supportedCurrency(value) ?? supportedCurrency(fallback) ?? detectedDeviceCurrency();
 }
 
 const CURRENCY_SYMBOLS: Record<CurrencyCode, string> = {
@@ -131,40 +145,43 @@ const CURRENCY_SYMBOLS: Record<CurrencyCode, string> = {
 };
 
 export function currencySymbol(currency: string): string {
-  return CURRENCY_SYMBOLS[normalizeCurrency(currency)];
+  const code = supportedCurrency(currency);
+  return code ? CURRENCY_SYMBOLS[code] : '';
 }
 
-/** e.g. "INR ₹82,210.28" — code + symbol for rows and totals. */
+/** e.g. "INR ₹82,210.28". Unknown codes are shown as the amount only. */
 export function formatCurrency(amount: number, currency: string): string {
-  const code = normalizeCurrency(currency);
-  const symbol = CURRENCY_SYMBOLS[code];
   const number = amount.toLocaleString(undefined, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  return `${code} ${symbol}${number}`;
+  const code = supportedCurrency(currency);
+  if (!code) return number;
+  return `${code} ${CURRENCY_SYMBOLS[code]}${number}`;
 }
 
-/** Resolve AI currency → Profile default → device. */
+/** Zero total for an empty trip. Never substitutes USD. */
+export function formatEmptyTotal(profileDefault?: string | null): string {
+  const code = preferredCurrency(profileDefault);
+  return code ? formatCurrency(0, code) : formatCurrency(0, '');
+}
+
+/** Resolve AI currency → Profile default → detected device currency. */
 export function resolveExpenseCurrency(
   extracted: string | null | undefined,
   profileDefault?: string | null
-): CurrencyCode {
-  const fromAi = extracted?.toUpperCase();
-  if (fromAi && SUPPORTED_CURRENCIES.includes(fromAi as CurrencyCode)) {
-    return fromAi as CurrencyCode;
-  }
-  return normalizeCurrency(profileDefault, deviceCurrency());
+): CurrencyCode | null {
+  return supportedCurrency(extracted) ?? preferredCurrency(profileDefault);
 }
 
 /** One total line per currency — no FX conversion. */
 export function totalsByCurrency(
   expenses: { amount: number; currency?: string | null }[],
   fallbackCurrency?: string | null
-): [CurrencyCode, number][] {
-  const grouped = new Map<CurrencyCode, number>();
+): [string, number][] {
+  const grouped = new Map<string, number>();
   for (const expense of expenses) {
-    const code = normalizeCurrency(expense.currency, fallbackCurrency);
+    const code = normalizeCurrency(expense.currency, fallbackCurrency) ?? '';
     grouped.set(code, (grouped.get(code) ?? 0) + expense.amount);
   }
   return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b));

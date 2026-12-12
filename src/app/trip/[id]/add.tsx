@@ -41,9 +41,10 @@ import { extractReceiptFields, isPdfMimeOrUri, normalizeReceiptMime } from '@/se
 import type { ExpenseDetails, ExpenseType, MealPeriod } from '@/types/expense';
 import {
   currencySymbol,
-  deviceCurrency,
   formatCurrency,
+  preferredCurrency,
   resolveExpenseCurrency,
+  type CurrencyCode,
 } from '@/utils/currency';
 import {
   buildExtractionHint,
@@ -69,13 +70,15 @@ export default function AddExpenseScreen() {
   const colors = useTheme();
   const { width } = useWindowDimensions();
   const columnWidth = Math.min(Math.min(560, MaxContentWidth), width - Spacing.four * 2);
-  const profileCurrency = session?.user?.defaultCurrency ?? deviceCurrency();
+  const profileCurrency = preferredCurrency(session?.user?.defaultCurrency);
 
   /** null while AI is reading so Meal is never shown as a false default. */
   const [type, setType] = useState<ExpenseType | null>(null);
   const [date, setDate] = useState(todayIso());
   const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState(() => resolveExpenseCurrency(null, profileCurrency));
+  const [currency, setCurrency] = useState<CurrencyCode | ''>(
+    () => resolveExpenseCurrency(null, profileCurrency) ?? ''
+  );
   const [notes, setNotes] = useState('');
   const [fromLocation, setFromLocation] = useState('');
   const [toLocation, setToLocation] = useState('');
@@ -204,7 +207,7 @@ export default function AddExpenseScreen() {
         setAmount(extraction.amount.toFixed(2));
         filled.push('amount');
         const nextCurrency = resolveExpenseCurrency(extraction.currency, profileCurrency);
-        setCurrency(nextCurrency);
+        if (nextCurrency) setCurrency(nextCurrency);
         if (extraction.currency) filled.push('currency');
       }
 
@@ -321,6 +324,10 @@ export default function AddExpenseScreen() {
     const parsed = Number(amount.replace(/[^0-9.]/g, ''));
     if (!Number.isFinite(parsed) || parsed <= 0) {
       Alert.alert('Amount required', 'Enter a valid amount greater than zero.');
+      return;
+    }
+    if (!currency) {
+      Alert.alert('Currency required', 'Select the currency for this expense.');
       return;
     }
 
