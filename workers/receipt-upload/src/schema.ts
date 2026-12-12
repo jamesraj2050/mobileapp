@@ -70,7 +70,7 @@ export async function ensureSchema(databaseUrl: string, authToken: string): Prom
             user_id TEXT NOT NULL,
             type TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
-            currency TEXT NOT NULL DEFAULT 'AUD',
+            currency TEXT NOT NULL DEFAULT '',
             other_type TEXT,
             other_description TEXT NOT NULL DEFAULT '',
             date TEXT NOT NULL,
@@ -212,7 +212,7 @@ export async function ensureSchema(databaseUrl: string, authToken: string): Prom
         authToken,
         'tax_work_expenses',
         'currency',
-        "TEXT NOT NULL DEFAULT 'AUD'"
+        "TEXT NOT NULL DEFAULT ''"
       );
       await addColumnIfMissing(databaseUrl, authToken, 'users', 'home_country', 'TEXT');
       await addColumnIfMissing(databaseUrl, authToken, 'users', 'default_currency', 'TEXT');

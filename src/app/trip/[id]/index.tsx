@@ -34,7 +34,7 @@ import {
 } from '@/storage/local-store';
 import { getWebReceipt, isIdbReceiptUri } from '@/storage/web-receipt-store';
 import type { Expense, Trip } from '@/types/expense';
-import { formatCurrency } from '@/utils/currency';
+import { formatCurrency, formatEmptyTotal } from '@/utils/currency';
 import { formatDateShort, syncGlyph } from '@/utils/format';
 import { downloadBytesInBrowser } from '@/utils/receipt-download';
 import { isTripLocked } from '@/utils/trip-lock';
@@ -87,7 +87,7 @@ export default function TripExpensesScreen() {
     let cancelled = false;
     (async () => {
       try {
-        const local = await loadLocalTrips(session.user.id);
+        const local = await loadLocalTrips(session.user.id, session.user.defaultCurrency);
         const found = local.find((t) => t.id === id) ?? null;
         if (!cancelled) {
           setFallbackTrip(found);
@@ -103,7 +103,7 @@ export default function TripExpensesScreen() {
     return () => {
       cancelled = true;
     };
-  }, [fromContext, id, session?.user?.id, refresh]);
+  }, [fromContext, id, session?.user?.id, session?.user?.defaultCurrency, refresh]);
 
   // Clear dead web blob: URIs that can never upload/download after refresh.
   useEffect(() => {
@@ -156,7 +156,7 @@ export default function TripExpensesScreen() {
     );
   }
 
-  const totals = tripTotalsByCurrency(trip);
+  const totals = tripTotalsByCurrency(trip, session?.user.defaultCurrency);
   const counts = receiptCounts(trip);
   const locked = isTripLocked(trip);
   const title = trip.name || `${trip.from} → ${trip.to}`;
@@ -362,7 +362,9 @@ export default function TripExpensesScreen() {
           />
         <Text style={[styles.totalLabel, { color: colors.textSecondary }]}>TOTAL</Text>
         {totals.length === 0 ? (
-          <Text style={[styles.total, { color: colors.text }]}>{formatCurrency(0, 'USD')}</Text>
+          <Text style={[styles.total, { color: colors.text }]}>
+            {formatEmptyTotal(session?.user.defaultCurrency)}
+          </Text>
         ) : (
           totals.map(([currency, amount]) => (
             <Text key={currency} style={[styles.total, { color: colors.text }]}>

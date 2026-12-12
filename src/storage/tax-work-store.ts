@@ -12,7 +12,10 @@ function hiddenYearsKey(userId: string): string {
   return `local_tax_work_hidden_years_v1:${userId}`;
 }
 
-function normalizeExpense(raw: Partial<TaxWorkExpense> & { id: string }): TaxWorkExpense {
+function normalizeExpense(
+  raw: Partial<TaxWorkExpense> & { id: string },
+  fallbackCurrency?: string | null
+): TaxWorkExpense {
   const now = new Date().toISOString();
   return {
     id: raw.id,
@@ -30,7 +33,7 @@ function normalizeExpense(raw: Partial<TaxWorkExpense> & { id: string }): TaxWor
     receiptUploadStatus: raw.receiptUploadStatus ?? 'pending',
     syncStatus: raw.syncStatus ?? 'pending',
     expenseCategory: 'tax_work',
-    currency: normalizeCurrency(raw.currency),
+    currency: normalizeCurrency(raw.currency, fallbackCurrency) ?? raw.currency ?? '',
     otherType: raw.type === 'other' ? raw.otherType ?? 'custom' : null,
     otherDescription: raw.type === 'other' ? raw.otherDescription ?? '' : '',
     retentionPolicy: 'tax_work_3_year_minimum',
@@ -39,12 +42,17 @@ function normalizeExpense(raw: Partial<TaxWorkExpense> & { id: string }): TaxWor
   };
 }
 
-export async function loadLocalTaxWorkExpenses(userId: string): Promise<TaxWorkExpense[]> {
+export async function loadLocalTaxWorkExpenses(
+  userId: string,
+  fallbackCurrency?: string | null
+): Promise<TaxWorkExpense[]> {
   if (!userId) return [];
   const raw = await AsyncStorage.getItem(storageKey(userId));
   if (!raw) return [];
   try {
-    return (JSON.parse(raw) as TaxWorkExpense[]).map(normalizeExpense);
+    return (JSON.parse(raw) as TaxWorkExpense[]).map((expense) =>
+      normalizeExpense(expense, fallbackCurrency)
+    );
   } catch {
     return [];
   }
@@ -57,7 +65,7 @@ export async function saveLocalTaxWorkExpenses(
   if (!userId) return;
   await AsyncStorage.setItem(
     storageKey(userId),
-    JSON.stringify(expenses.map(normalizeExpense))
+    JSON.stringify(expenses.map((expense) => normalizeExpense(expense)))
   );
 }
 
@@ -87,11 +95,12 @@ export async function saveLocalHiddenTaxWorkYears(
 
 export async function upsertLocalTaxWorkExpense(
   userId: string,
-  expense: TaxWorkExpense
+  expense: TaxWorkExpense,
+  fallbackCurrency?: string | null
 ): Promise<TaxWorkExpense[]> {
-  const expenses = await loadLocalTaxWorkExpenses(userId);
+  const expenses = await loadLocalTaxWorkExpenses(userId, fallbackCurrency);
   const next = [
-    normalizeExpense(expense),
+    normalizeExpense(expense, fallbackCurrency),
     ...expenses.filter((item) => item.id !== expense.id),
   ];
   await saveLocalTaxWorkExpenses(userId, next);
@@ -101,17 +110,21 @@ export async function upsertLocalTaxWorkExpense(
 export async function updateLocalTaxWorkExpense(
   userId: string,
   expenseId: string,
-  patch: Partial<TaxWorkExpense>
+  patch: Partial<TaxWorkExpense>,
+  fallbackCurrency?: string | null
 ): Promise<TaxWorkExpense[]> {
-  const expenses = await loadLocalTaxWorkExpenses(userId);
+  const expenses = await loadLocalTaxWorkExpenses(userId, fallbackCurrency);
   const next = expenses.map((expense) =>
     expense.id === expenseId
-      ? normalizeExpense({
-          ...expense,
-          ...patch,
-          id: expense.id,
-          updatedAt: patch.updatedAt ?? new Date().toISOString(),
-        })
+      ? normalizeExpense(
+          {
+            ...expense,
+            ...patch,
+            id: expense.id,
+            updatedAt: patch.updatedAt ?? new Date().toISOString(),
+          },
+          fallbackCurrency
+        )
       : expense
   );
   await saveLocalTaxWorkExpenses(userId, next);
@@ -120,9 +133,10 @@ export async function updateLocalTaxWorkExpense(
 
 export async function deleteLocalTaxWorkExpense(
   userId: string,
-  expenseId: string
+  expenseId: string,
+  fallbackCurrency?: string | null
 ): Promise<TaxWorkExpense[]> {
-  const expenses = await loadLocalTaxWorkExpenses(userId);
+  const expenses = await loadLocalTaxWorkExpenses(userId, fallbackCurrency);
   const removed = expenses.find((expense) => expense.id === expenseId);
   if (removed?.localReceiptUri?.startsWith('file:')) {
     await FileSystem.deleteAsync(removed.localReceiptUri, { idempotent: true }).catch(
@@ -136,9 +150,10 @@ export async function deleteLocalTaxWorkExpense(
 
 export async function deleteLocalTaxWorkYear(
   userId: string,
-  year: number
+  year: number,
+  fallbackCurrency?: string | null
 ): Promise<TaxWorkExpense[]> {
-  const expenses = await loadLocalTaxWorkExpenses(userId);
+  const expenses = await loadLocalTaxWorkExpenses(userId, fallbackCurrency);
   const prefix = `${year}-`;
   const removed = expenses.filter((expense) => expense.date.startsWith(prefix));
   await Promise.all(

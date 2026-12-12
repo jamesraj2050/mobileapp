@@ -13,8 +13,8 @@ import { useTheme } from '@/hooks/use-theme';
 import { extractReceiptFields, isPdfMimeOrUri, normalizeReceiptMime } from '@/services/api';
 import {
   currencySymbol,
-  deviceCurrency,
   formatCurrency,
+  preferredCurrency,
   resolveExpenseCurrency,
   type CurrencyCode,
 } from '@/utils/currency';
@@ -41,12 +41,12 @@ export default function ReceiptConfirmScreen() {
   const colors = useTheme();
   const { session } = useAuth();
   const { saveReceiptExpense } = useTrips();
-  const profileCurrency = session?.user?.defaultCurrency ?? deviceCurrency();
+  const profileCurrency = preferredCurrency(session?.user?.defaultCurrency);
 
   const isPdf = isPdfMimeOrUri(mimeType, uri);
   const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState<CurrencyCode>(() =>
-    resolveExpenseCurrency(null, profileCurrency)
+  const [currency, setCurrency] = useState<CurrencyCode | ''>(
+    () => resolveExpenseCurrency(null, profileCurrency) ?? ''
   );
   const [detectedAmount, setDetectedAmount] = useState<number | null>(null);
   const [extracting, setExtracting] = useState(false);
@@ -77,15 +77,15 @@ export default function ReceiptConfirmScreen() {
           const nextCurrency = resolveExpenseCurrency(extraction.currency, profileCurrency);
           setDetectedAmount(extraction.amount);
           setAmount(extraction.amount.toFixed(2));
-          setCurrency(nextCurrency);
-          let hint = `Suggested ${formatCurrency(extraction.amount, nextCurrency)} — edit if needed.`;
+          if (nextCurrency) setCurrency(nextCurrency);
+          let hint = `Suggested ${formatCurrency(extraction.amount, nextCurrency ?? '')} — edit if needed.`;
           if (isPdf) {
             hint +=
               ' Cloud backup needs a photo of the page (PDFs stay on this device only).';
           }
           setExtractHint(hint);
         } else {
-          setCurrency(resolveExpenseCurrency(null, profileCurrency));
+          setCurrency(resolveExpenseCurrency(null, profileCurrency) ?? '');
           setExtractHint(
             "We couldn't read this receipt automatically. Please fill in the details."
           );
@@ -116,6 +116,10 @@ export default function ReceiptConfirmScreen() {
     const parsed = Number(amount.replace(/[^0-9.]/g, ''));
     if (!Number.isFinite(parsed) || parsed <= 0) {
       Alert.alert('Amount required', 'Enter the amount (AI is only a suggestion).');
+      return;
+    }
+    if (!currency) {
+      Alert.alert('Currency required', 'Select the currency for this expense.');
       return;
     }
 

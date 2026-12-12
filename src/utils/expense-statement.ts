@@ -1,6 +1,6 @@
 import { expenseTypeMeta } from '@/constants/expense-types';
 import type { Trip } from '@/types/expense';
-import { formatCurrency } from '@/utils/currency';
+import { formatCurrency, formatEmptyTotal } from '@/utils/currency';
 import { expenseRouteLabel } from '@/utils/expense-route';
 import { formatDate } from '@/utils/format';
 import { tripTotalsByCurrency } from '@/storage/local-store';
@@ -21,9 +21,12 @@ export function expenseStatementFileName(trip: Trip): string {
   return `Trip-Report-${tripName || trip.id.slice(0, 8)}`;
 }
 
-export function buildExpenseStatementHtml(trip: Trip): string {
+export function buildExpenseStatementHtml(
+  trip: Trip,
+  profileCurrency?: string | null
+): string {
   const expenses = [...trip.expenses].sort((a, b) => a.date.localeCompare(b.date));
-  const totals = tripTotalsByCurrency(trip);
+  const totals = tripTotalsByCurrency(trip, profileCurrency);
   const rows =
     expenses.length > 0
       ? expenses
@@ -58,7 +61,7 @@ export function buildExpenseStatementHtml(trip: Trip): string {
       : `
               <tr>
                 <td colspan="4" class="total-label">Total</td>
-                <td class="amount total-amount">${escapeHtml(formatCurrency(0, 'USD'))}</td>
+                <td class="amount total-amount">${escapeHtml(formatEmptyTotal(profileCurrency))}</td>
                 <td></td>
               </tr>`;
 

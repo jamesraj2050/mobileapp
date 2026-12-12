@@ -24,7 +24,7 @@ import { useTrips } from '@/context/trip-context';
 import { useTheme } from '@/hooks/use-theme';
 import { receiptCounts, tripTotalsByCurrency } from '@/storage/local-store';
 import type { Trip } from '@/types/expense';
-import { formatCurrency } from '@/utils/currency';
+import { formatCurrency, formatEmptyTotal } from '@/utils/currency';
 import { formatDate, syncGlyph } from '@/utils/format';
 import { isTripLocked } from '@/utils/trip-lock';
 
@@ -33,6 +33,7 @@ const TRIPS_COLUMN = Math.min(560, MaxContentWidth);
 export default function MyTripsScreen() {
   const { session, ready: authReady, error: authError, signOut } = useAuth();
   const { trips, ready, error, deleteTrip } = useTrips();
+  const profileCurrency = session?.user.defaultCurrency ?? null;
   const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const router = useRouter();
   const colors = useTheme();
@@ -163,6 +164,7 @@ export default function MyTripsScreen() {
             <View style={[styles.column, { width: columnWidth, alignSelf: 'center' }]}>
               <TripRow
                 trip={item}
+                profileCurrency={profileCurrency}
                 onPress={() => router.push(`/trip/${item.id}`)}
                 onDelete={() => confirmDeleteTrip(item)}
                 deleting={deletingTripId === item.id}
@@ -177,17 +179,19 @@ export default function MyTripsScreen() {
 
 function TripRow({
   trip,
+  profileCurrency,
   onPress,
   onDelete,
   deleting,
 }: {
   trip: Trip;
+  profileCurrency: string | null;
   onPress: () => void;
   onDelete: () => void;
   deleting: boolean;
 }) {
   const colors = useTheme();
-  const totals = tripTotalsByCurrency(trip);
+  const totals = tripTotalsByCurrency(trip, profileCurrency);
   const { expenses } = receiptCounts(trip);
 
   return (
@@ -223,7 +227,7 @@ function TripRow({
           {expenses} {expenses === 1 ? 'expense' : 'expenses'}
         </Text>
         {totals.length === 0 ? (
-          <Text style={[styles.total, { color: colors.text }]}>{formatCurrency(0, 'USD')}</Text>
+          <Text style={[styles.total, { color: colors.text }]}>{formatEmptyTotal(profileCurrency)}</Text>
         ) : (
           totals.map(([currency, amount]) => (
             <Text key={currency} style={[styles.total, { color: colors.text }]}>

@@ -23,7 +23,7 @@ import { useTaxWork } from '@/context/tax-work-context';
 import { useTheme } from '@/hooks/use-theme';
 import { resolveReceiptViewUri } from '@/services/api';
 import type { TaxWorkOtherType } from '@/types/expense';
-import { normalizeCurrency } from '@/utils/currency';
+import { normalizeCurrency, type CurrencyCode } from '@/utils/currency';
 import { parseDateInput } from '@/utils/format';
 
 export default function TaxWorkReceiptDetailScreen() {
@@ -32,12 +32,14 @@ export default function TaxWorkReceiptDetailScreen() {
   const router = useRouter();
   const colors = useTheme();
   const { width } = useWindowDimensions();
-  const { signOut } = useAuth();
+  const { session, signOut } = useAuth();
   const { getExpense, updateExpense, deleteExpense } = useTaxWork();
   const expense = getExpense(id);
   const [date, setDate] = useState(expense?.date ?? '');
   const [amount, setAmount] = useState(expense ? String(expense.amount) : '');
-  const [currency, setCurrency] = useState(normalizeCurrency(expense?.currency));
+  const [currency, setCurrency] = useState<CurrencyCode | ''>(
+    () => normalizeCurrency(expense?.currency, session?.user.defaultCurrency) ?? ''
+  );
   const [description, setDescription] = useState(expense?.description ?? '');
   const [otherType, setOtherType] = useState<TaxWorkOtherType | null>(
     expense?.otherType ?? null
@@ -94,6 +96,10 @@ export default function TaxWorkReceiptDetailScreen() {
     }
     if (!description.trim()) {
       Alert.alert('Description required', 'Enter a short description.');
+      return;
+    }
+    if (!currency) {
+      Alert.alert('Currency required', 'Select the currency for this receipt.');
       return;
     }
     if (expense.type === 'other' && otherType === 'custom' && !otherDescription.trim()) {

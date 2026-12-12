@@ -1,3 +1,4 @@
+import { loadAuthSession } from '@/auth/session';
 import {
   fetchRemoteTaxWorkExpenses,
   postTaxWorkSync,
@@ -9,6 +10,12 @@ import {
   updateLocalTaxWorkExpense,
 } from '@/storage/tax-work-store';
 import type { TaxWorkExpense } from '@/types/expense';
+import { preferredCurrency } from '@/utils/currency';
+
+async function sessionFallbackCurrency(): Promise<string | null> {
+  const session = await loadAuthSession();
+  return preferredCurrency(session?.user.defaultCurrency);
+}
 
 let activeSync: Promise<TaxWorkExpense[]> | null = null;
 let activeUserId: string | null = null;
@@ -59,7 +66,7 @@ async function reconcileWithDisk(
   userId: string,
   working: TaxWorkExpense[]
 ): Promise<TaxWorkExpense[]> {
-  const disk = await loadLocalTaxWorkExpenses(userId);
+  const disk = await loadLocalTaxWorkExpenses(userId, await sessionFallbackCurrency());
   const workingById = new Map(working.map((expense) => [expense.id, expense]));
   const reconciled = working.map((expense) => {
     const diskExpense = disk.find((item) => item.id === expense.id);
@@ -107,25 +114,40 @@ async function uploadReceipts(
       snapshot.syncStatus === 'synced';
     if (!needsUpload || !snapshot.localReceiptUri) continue;
 
-    current = await updateLocalTaxWorkExpense(userId, snapshot.id, {
-      receiptUploadStatus: 'syncing',
-    });
+    current = await updateLocalTaxWorkExpense(
+      userId,
+      snapshot.id,
+      {
+        receiptUploadStatus: 'syncing',
+      },
+      await sessionFallbackCurrency()
+    );
     try {
       const { key } = await uploadTaxWorkReceiptAuthenticated({
         localUri: snapshot.localReceiptUri,
         mimeType: mimeFromUri(snapshot.localReceiptUri),
         expenseId: snapshot.id,
       });
-      current = await updateLocalTaxWorkExpense(userId, snapshot.id, {
-        receiptKey: key,
-        receiptStatus: 'attached',
-        receiptUploadStatus: 'synced',
-        syncStatus: 'pending',
-      });
+      current = await updateLocalTaxWorkExpense(
+        userId,
+        snapshot.id,
+        {
+          receiptKey: key,
+          receiptStatus: 'attached',
+          receiptUploadStatus: 'synced',
+          syncStatus: 'pending',
+        },
+        await sessionFallbackCurrency()
+      );
     } catch {
-      current = await updateLocalTaxWorkExpense(userId, snapshot.id, {
-        receiptUploadStatus: 'failed',
-      });
+      current = await updateLocalTaxWorkExpense(
+        userId,
+        snapshot.id,
+        {
+          receiptUploadStatus: 'failed',
+        },
+        await sessionFallbackCurrency()
+      );
     }
   }
   return current;
@@ -137,7 +159,8 @@ export async function runTaxWorkSync(userId: string): Promise<TaxWorkExpense[]> 
 
   activeUserId = userId;
   activeSync = (async () => {
-    let expenses = await loadLocalTaxWorkExpenses(userId);
+    const fallbackCurrency = await sessionFallbackCurrency();
+    let expenses = await loadLocalTaxWorkExpenses(userId, fallbackCurrency);
     expenses = expenses.map((expense) => ({
       ...expense,
       syncStatus:
@@ -157,7 +180,7 @@ export async function runTaxWorkSync(userId: string): Promise<TaxWorkExpense[]> 
       expenses = await reconcileWithDisk(userId, expenses);
       return expenses;
     } catch {
-      expenses = (await loadLocalTaxWorkExpenses(userId)).map((expense) => ({
+      expenses = (await loadLocalTaxWorkExpenses(userId, fallbackCurrency)).map((expense) => ({
         ...expense,
         syncStatus:
           expense.syncStatus === 'syncing' ? ('failed' as const) : expense.syncStatus,

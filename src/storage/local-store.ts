@@ -3,7 +3,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 
 import type { Expense, SyncStatus, Trip } from '@/types/expense';
-import { deviceCurrency, normalizeCurrency } from '@/utils/currency';
+import { normalizeCurrency } from '@/utils/currency';
 
 const LEGACY_TRIPS_KEY = 'local_trips_v1';
 const ACTIVE_USER_KEY = 'local_active_user_v1';
@@ -25,7 +25,7 @@ function normalizeExpense(
     type: (raw.type as Expense['type']) ?? 'other',
     date: raw.date ?? nowIso().slice(0, 10),
     amount: Number(raw.amount ?? 0),
-    currency: normalizeCurrency(raw.currency, fallbackCurrency ?? deviceCurrency()),
+    currency: normalizeCurrency(raw.currency, fallbackCurrency) ?? raw.currency ?? '',
     description: raw.description ?? '',
     details: raw.details ?? {},
     receiptUri: raw.receiptUri ?? null,
@@ -104,17 +104,25 @@ export async function saveLocalTrips(userId: string, trips: Trip[]): Promise<voi
   await AsyncStorage.setItem(tripsKey(userId), JSON.stringify(trips));
 }
 
-export async function insertLocalTrip(userId: string, trip: Trip): Promise<Trip[]> {
-  const trips = await loadLocalTrips(userId);
-  const next = [normalizeTrip(trip), ...trips.filter((t) => t.id !== trip.id)];
+export async function insertLocalTrip(
+  userId: string,
+  trip: Trip,
+  fallbackCurrency?: string | null
+): Promise<Trip[]> {
+  const trips = await loadLocalTrips(userId, fallbackCurrency);
+  const next = [normalizeTrip(trip, fallbackCurrency), ...trips.filter((t) => t.id !== trip.id)];
   await saveLocalTrips(userId, next);
   return next;
 }
 
-export async function replaceLocalTrips(userId: string, trips: Trip[]): Promise<void> {
+export async function replaceLocalTrips(
+  userId: string,
+  trips: Trip[],
+  fallbackCurrency?: string | null
+): Promise<void> {
   await saveLocalTrips(
     userId,
-    trips.map((t) => normalizeTrip(t))
+    trips.map((t) => normalizeTrip(t, fallbackCurrency))
   );
 }
 
@@ -138,8 +146,12 @@ async function deleteManagedReceiptCopies(userId: string, trips: Trip[]): Promis
   );
 }
 
-export async function deleteLocalTrip(userId: string, tripId: string): Promise<Trip[]> {
-  const trips = await loadLocalTrips(userId);
+export async function deleteLocalTrip(
+  userId: string,
+  tripId: string,
+  fallbackCurrency?: string | null
+): Promise<Trip[]> {
+  const trips = await loadLocalTrips(userId, fallbackCurrency);
   const removed = trips.filter((trip) => trip.id === tripId);
   if (removed.length === 0) return trips;
 
@@ -152,15 +164,16 @@ export async function deleteLocalTrip(userId: string, tripId: string): Promise<T
 export async function insertLocalExpense(
   userId: string,
   tripId: string,
-  expense: Expense
+  expense: Expense,
+  fallbackCurrency?: string | null
 ): Promise<Trip[]> {
-  const trips = await loadLocalTrips(userId);
+  const trips = await loadLocalTrips(userId, fallbackCurrency);
   const next = trips.map((trip) => {
     if (trip.id !== tripId) return trip;
     const without = trip.expenses.filter((e) => e.id !== expense.id);
     return {
       ...trip,
-      expenses: [normalizeExpense(expense), ...without],
+      expenses: [normalizeExpense(expense, fallbackCurrency), ...without],
       updatedAt: nowIso(),
       syncStatus: trip.syncStatus === 'synced' ? 'pending' : trip.syncStatus,
     };
@@ -172,9 +185,10 @@ export async function insertLocalExpense(
 export async function deleteLocalExpense(
   userId: string,
   tripId: string,
-  expenseId: string
+  expenseId: string,
+  fallbackCurrency?: string | null
 ): Promise<Trip[]> {
-  const trips = await loadLocalTrips(userId);
+  const trips = await loadLocalTrips(userId, fallbackCurrency);
   const trip = trips.find((candidate) => candidate.id === tripId);
   const expense = trip?.expenses.find((candidate) => candidate.id === expenseId);
   if (!trip || !expense) return trips;
@@ -197,16 +211,17 @@ export async function updateLocalExpense(
   userId: string,
   tripId: string,
   expenseId: string,
-  patch: Partial<Expense>
+  patch: Partial<Expense>,
+  fallbackCurrency?: string | null
 ): Promise<Trip[]> {
-  const trips = await loadLocalTrips(userId);
+  const trips = await loadLocalTrips(userId, fallbackCurrency);
   const next = trips.map((trip) => {
     if (trip.id !== tripId) return trip;
     return {
       ...trip,
       expenses: trip.expenses.map((expense) =>
         expense.id === expenseId
-          ? normalizeExpense({ ...expense, ...patch, updatedAt: nowIso() })
+          ? normalizeExpense({ ...expense, ...patch, updatedAt: nowIso() }, fallbackCurrency)
           : expense
       ),
       updatedAt: nowIso(),
@@ -219,9 +234,10 @@ export async function updateLocalExpense(
 export async function updateLocalTripStatus(
   userId: string,
   tripId: string,
-  status: Trip['status']
+  status: Trip['status'],
+  fallbackCurrency?: string | null
 ): Promise<Trip[]> {
-  const trips = await loadLocalTrips(userId);
+  const trips = await loadLocalTrips(userId, fallbackCurrency);
   const next = trips.map((trip) =>
     trip.id === tripId
       ? {
@@ -289,10 +305,13 @@ export function tripTotal(trip: Trip): number {
   return trip.expenses.reduce((sum, e) => sum + e.amount, 0);
 }
 
-export function tripTotalsByCurrency(trip: Trip): [string, number][] {
+export function tripTotalsByCurrency(
+  trip: Trip,
+  fallbackCurrency?: string | null
+): [string, number][] {
   const grouped = new Map<string, number>();
   for (const expense of trip.expenses) {
-    const code = normalizeCurrency(expense.currency);
+    const code = normalizeCurrency(expense.currency, fallbackCurrency) ?? '';
     grouped.set(code, (grouped.get(code) ?? 0) + expense.amount);
   }
   return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b));

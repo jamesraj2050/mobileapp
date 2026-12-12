@@ -58,7 +58,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "check:rn-blob": "node scripts/check-rn-blob-safety.mjs",
-    "check:receipt-sniff": "node scripts/check-receipt-sniff.mjs"
+    "check:receipt-sniff": "node scripts/check-receipt-sniff.mjs",
+    "check:currency-defaults": "node scripts/check-currency-defaults.mjs"
   },
   "private": true
 }

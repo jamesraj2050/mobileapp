@@ -4,7 +4,7 @@ import {
   loadAuthSession,
   saveAuthSession,
 } from '@/auth/session';
-import { deviceCurrency, deviceRegionCode } from '@/utils/currency';
+import { localeLoginHints, preferredCurrency } from '@/utils/currency';
 import {
   encodeReceiptKeyPath,
   sniffReceiptFormat,
@@ -93,7 +93,11 @@ async function saveSessionResponse(
 export async function createApplicationSession(googleIdToken: string): Promise<AuthSession> {
   const response = await fetch(`${apiBaseUrl()}/auth/session`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${googleIdToken}` },
+    headers: {
+      Authorization: `Bearer ${googleIdToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(localeLoginHints()),
   });
   const payload = (await response.json().catch(() => null)) as
     | (SessionResponse & { error?: string })
@@ -128,14 +132,22 @@ export async function verifyEmailRegistration(
   challengeId: string,
   otp: string
 ): Promise<AuthSession> {
-  return saveSessionResponse('/auth/register/verify', { challengeId, otp });
+  return saveSessionResponse('/auth/register/verify', {
+    challengeId,
+    otp,
+    ...localeLoginHints(),
+  });
 }
 
 export async function signInWithEmailPassword(
   email: string,
   password: string
 ): Promise<AuthSession> {
-  return saveSessionResponse('/auth/login/password', { email, password });
+  return saveSessionResponse('/auth/login/password', {
+    email,
+    password,
+    ...localeLoginHints(),
+  });
 }
 
 export async function requestEmailLoginOtp(email: string): Promise<EmailOtpChallenge> {
@@ -149,8 +161,7 @@ export async function verifyEmailLoginOtp(
   return saveSessionResponse('/auth/login/verify-otp', {
     challengeId,
     otp,
-    localeCountry: deviceRegionCode() ?? '',
-    localeCurrency: deviceCurrency(),
+    ...localeLoginHints(),
   });
 }
 
@@ -162,7 +173,7 @@ async function refreshStoredSession(session: AuthSession): Promise<AuthSession> 
     const response = await fetch(`${apiBaseUrl()}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: session.refreshToken }),
+      body: JSON.stringify({ refreshToken: session.refreshToken, ...localeLoginHints() }),
     });
     const payload = (await response.json().catch(() => null)) as
       | (SessionResponse & { error?: string })
@@ -215,7 +226,12 @@ async function authenticatedFetch(path: string, init: RequestInit = {}): Promise
 export type UserProfile = AuthSession['user'];
 
 export async function fetchCurrentUser(): Promise<UserProfile> {
-  const response = await authenticatedFetch('/me');
+  const hints = localeLoginHints();
+  const query = new URLSearchParams({
+    localeCountry: hints.localeCountry,
+    localeCurrency: hints.localeCurrency,
+  });
+  const response = await authenticatedFetch(`/me?${query.toString()}`);
   const payload = (await response.json().catch(() => null)) as
     | (UserProfile & { error?: string })
     | { error?: string }
@@ -314,8 +330,9 @@ export async function fetchMe(): Promise<{ id: string; email: string | null; nam
 }
 
 export async function fetchRemoteTrips(): Promise<Trip[]> {
+  const session = await loadAuthSession();
   const data = await request<{ trips: RemoteTrip[] }>('/trips');
-  return data.trips.map(mapRemoteTrip);
+  return data.trips.map((trip) => mapRemoteTrip(trip, session?.user.defaultCurrency));
 }
 
 export async function deleteRemoteTrip(tripId: string): Promise<void> {
@@ -361,13 +378,13 @@ type RemoteTrip = {
   updatedAt: string;
 };
 
-function mapRemoteExpense(expense: RemoteExpense): Expense {
+function mapRemoteExpense(expense: RemoteExpense, profileCurrency?: string | null): Expense {
   return {
     id: expense.id,
     type: expense.type as Expense['type'],
     date: expense.date,
     amount: expense.amount,
-    currency: expense.currency ?? deviceCurrency(),
+    currency: expense.currency || preferredCurrency(profileCurrency) || '',
     description: expense.description ?? '',
     details: expense.details ?? {},
     receiptUri: expense.receiptUri,
@@ -382,7 +399,7 @@ function mapRemoteExpense(expense: RemoteExpense): Expense {
   };
 }
 
-function mapRemoteTrip(trip: RemoteTrip): Trip {
+function mapRemoteTrip(trip: RemoteTrip, profileCurrency?: string | null): Trip {
   return {
     id: trip.id,
     from: trip.from,
@@ -391,7 +408,7 @@ function mapRemoteTrip(trip: RemoteTrip): Trip {
     endDate: trip.endDate,
     name: trip.name,
     status: trip.status as Trip['status'],
-    expenses: (trip.expenses ?? []).map(mapRemoteExpense),
+    expenses: (trip.expenses ?? []).map((expense) => mapRemoteExpense(expense, profileCurrency)),
     syncStatus: 'synced',
     createdAt: trip.createdAt,
     updatedAt: trip.updatedAt,
@@ -406,11 +423,14 @@ type RemoteTaxWorkExpense = RemoteExpense & {
   retentionPolicy: TaxWorkExpense['retentionPolicy'];
 };
 
-function mapRemoteTaxWorkExpense(expense: RemoteTaxWorkExpense): TaxWorkExpense {
+function mapRemoteTaxWorkExpense(
+  expense: RemoteTaxWorkExpense,
+  profileCurrency?: string | null
+): TaxWorkExpense {
   return {
-    ...mapRemoteExpense(expense),
+    ...mapRemoteExpense(expense, profileCurrency),
     expenseCategory: 'tax_work',
-    currency: expense.currency ?? 'AUD',
+    currency: expense.currency || preferredCurrency(profileCurrency) || '',
     otherType: expense.otherType ?? null,
     otherDescription: expense.otherDescription ?? '',
     retentionPolicy: 'tax_work_3_year_minimum',
@@ -418,8 +438,11 @@ function mapRemoteTaxWorkExpense(expense: RemoteTaxWorkExpense): TaxWorkExpense 
 }
 
 export async function fetchRemoteTaxWorkExpenses(): Promise<TaxWorkExpense[]> {
+  const session = await loadAuthSession();
   const data = await request<{ expenses: RemoteTaxWorkExpense[] }>('/tax-work/expenses');
-  return data.expenses.map(mapRemoteTaxWorkExpense);
+  return data.expenses.map((expense) =>
+    mapRemoteTaxWorkExpense(expense, session?.user.defaultCurrency)
+  );
 }
 
 export async function postTaxWorkSync(expenses: TaxWorkExpense[]): Promise<{
@@ -452,9 +475,12 @@ export async function postTaxWorkSync(expenses: TaxWorkExpense[]): Promise<{
       })),
     }),
   });
+  const session = await loadAuthSession();
   return {
     syncedExpenseIds: data.syncedExpenseIds,
-    expenses: data.expenses.map(mapRemoteTaxWorkExpense),
+    expenses: data.expenses.map((expense) =>
+      mapRemoteTaxWorkExpense(expense, session?.user.defaultCurrency)
+    ),
   };
 }
 
@@ -523,10 +549,11 @@ export async function postSync(payload: {
     body: JSON.stringify(payload),
   });
 
+  const session = await loadAuthSession();
   return {
     syncedTripIds: data.syncedTripIds,
     syncedExpenseIds: data.syncedExpenseIds,
-    trips: data.trips.map(mapRemoteTrip),
+    trips: data.trips.map((trip) => mapRemoteTrip(trip, session?.user.defaultCurrency)),
   };
 }
 

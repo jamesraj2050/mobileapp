@@ -12,7 +12,7 @@ export function CurrencyPicker({
   value,
   onChange,
 }: {
-  value: CurrencyCode;
+  value: CurrencyCode | '';
   onChange: (currency: CurrencyCode) => void;
 }) {
   const colors = useTheme();
@@ -23,7 +23,7 @@ export function CurrencyPicker({
       <Pressable
         onPress={() => setOpen(true)}
         accessibilityRole="button"
-        accessibilityLabel={`Currency ${value}. Select currency`}
+        accessibilityLabel={value ? `Currency ${value}. Select currency` : 'Select currency'}
         style={({ pressed }) => [
           styles.input,
           {
@@ -32,7 +32,7 @@ export function CurrencyPicker({
           },
           pressed && styles.pressed,
         ]}>
-        <Text style={[styles.inputText, { color: colors.text }]}>{value}</Text>
+        <Text style={[styles.inputText, { color: colors.text }]}>{value || 'Select'}</Text>
         <Text style={{ color: colors.textSecondary }}>▾</Text>
       </Pressable>
       <Modal
