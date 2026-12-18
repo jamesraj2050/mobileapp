@@ -1,0 +1,272 @@
+:root {
+  --brand: #00234e;
+  --brand-muted: #003366;
+  --ink: #12151a;
+  --muted: #4a5560;
+  --line: #d7dde5;
+  --paper: #f6f8fb;
+  --white: #ffffff;
+  --max: 44rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  background:
+    radial-gradient(1200px 420px at 10% -10%, rgba(0, 35, 78, 0.12), transparent 60%),
+    radial-gradient(900px 360px at 100% 0%, rgba(0, 51, 102, 0.1), transparent 55%),
+    linear-gradient(180deg, #eef3f8 0%, var(--white) 32%, var(--paper) 100%);
+  font-family: "Source Sans 3", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.65;
+  min-height: 100vh;
+}
+
+a {
+  color: var(--brand);
+}
+
+a:hover {
+  color: var(--brand-muted);
+}
+
+.site-header {
+  border-bottom: 1px solid rgba(0, 35, 78, 0.1);
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(10px);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.site-header__inner,
+.site-footer__inner,
+.shell {
+  width: min(100% - 2rem, 68rem);
+  margin-inline: auto;
+}
+
+.site-header__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.95rem 0;
+}
+
+.brand {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  text-decoration: none;
+  color: var(--brand);
+}
+
+.brand__name {
+  font-family: "Fraunces", Georgia, "Times New Roman", serif;
+  font-size: 1.15rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.brand__tag {
+  color: var(--muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.nav {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.nav a {
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.nav .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.55rem 0.95rem;
+  border-radius: 0.55rem;
+  background: var(--brand);
+  color: var(--white);
+  text-decoration: none;
+}
+
+.nav .btn:hover {
+  background: var(--brand-muted);
+  color: var(--white);
+}
+
+.hero {
+  padding: 4.5rem 0 3.25rem;
+}
+
+.hero__panel {
+  width: min(100%, 40rem);
+}
+
+.hero h1 {
+  margin: 0 0 0.85rem;
+  font-family: "Fraunces", Georgia, "Times New Roman", serif;
+  font-size: clamp(2.2rem, 5vw, 3.4rem);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  color: var(--brand);
+}
+
+.hero p {
+  margin: 0 0 1.5rem;
+  color: var(--muted);
+  font-size: 1.08rem;
+  max-width: 34rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.7rem 1.05rem;
+  border-radius: 0.55rem;
+  text-decoration: none;
+  font-weight: 650;
+}
+
+.actions .primary {
+  background: var(--brand);
+  color: var(--white);
+}
+
+.actions .primary:hover {
+  background: var(--brand-muted);
+  color: var(--white);
+}
+
+.actions .secondary {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--brand);
+}
+
+.page {
+  padding: 2.5rem 0 4rem;
+}
+
+.page__intro {
+  margin-bottom: 2rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.page__intro h1 {
+  margin: 0 0 0.55rem;
+  font-family: "Fraunces", Georgia, "Times New Roman", serif;
+  font-size: clamp(1.9rem, 4vw, 2.6rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--brand);
+}
+
+.page__intro .subtitle {
+  margin: 0 0 0.75rem;
+  font-weight: 700;
+  color: var(--brand-muted);
+}
+
+.page__intro .meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.policy {
+  width: min(100%, var(--max));
+}
+
+.policy h2 {
+  margin: 2.1rem 0 0.7rem;
+  font-size: 1.25rem;
+  color: var(--brand);
+}
+
+.policy h3 {
+  margin: 1.25rem 0 0.45rem;
+  font-size: 1.05rem;
+  color: var(--brand-muted);
+}
+
+.policy p,
+.policy li {
+  color: var(--ink);
+}
+
+.policy ul {
+  margin: 0.4rem 0 0.9rem;
+  padding-left: 1.2rem;
+}
+
+.policy li + li {
+  margin-top: 0.28rem;
+}
+
+.policy strong {
+  font-weight: 700;
+}
+
+.contact-block {
+  margin-top: 0.75rem;
+  padding: 1rem 1.1rem;
+  border-left: 3px solid var(--brand);
+  background: rgba(0, 35, 78, 0.04);
+}
+
+.contact-block p {
+  margin: 0.35rem 0;
+}
+
+.site-footer {
+  border-top: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.7);
+  padding: 1.25rem 0 1.75rem;
+  margin-top: auto;
+}
+
+.site-footer p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+@media (max-width: 640px) {
+  .site-header__inner {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .hero {
+    padding-top: 3rem;
+  }
+}
